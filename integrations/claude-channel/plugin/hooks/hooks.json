@@ -1,5 +1,5 @@
 {
-  "description": "Tell Samrajya when an agent's turns start and end, also on an error (logged out, the usage limit), and wait for new messages for the agent between turns, waking it when they arrive",
+  "description": "Tell Samrajya when an agent's turns start and end, also on an error (logged out, the usage limit); hand the agent new messages after every tool call while it works, and wait for them between turns, waking it when they arrive",
   "hooks": {
     "StopFailure": [
       {
@@ -12,6 +12,21 @@
               "--stop-failure"
             ],
             "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/server.mjs",
+              "--poll"
+            ],
+            "timeout": 10
           }
         ]
       }

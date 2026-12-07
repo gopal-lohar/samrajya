@@ -167,15 +167,15 @@ func TestAPingLeftWaitingIsNudgedOnceMentioningItsAuthor(t *testing.T) {
 		t.Fatalf("nudges = %v", cm)
 	}
 
-	// While a session is attached, the nudge says it is busy, not offline;
-	// an accepted ping is not nudged.
+	// While a session is attached it reads pings after its next tool call,
+	// so nobody is told it is busy; an accepted ping is not nudged.
 	s.ingestPing(tping{Kind: "reply", IssueID: "iss-1", AuthorID: "u1", CommentID: "c2", ThreadID: "th-1"}, "d2")
 	s.ingestPing(tping{Kind: "reply", IssueID: "iss-1", AuthorID: "u1", CommentID: "c3", ThreadID: "th-1"}, "d3")
 	now = now.Add(16 * time.Minute)
 	c.attach(false)
 	c.do("POST", "/v1/accept", map[string]any{"events": []string{"linear:c3"}, "newTask": NewTask{Title: "x"}, "nextAction": "look"})
 	s.nudge(context.Background())
-	if _, _, cm := fake.got(); len(cm) != 2 || !strings.Contains(cm[1], "busy") {
+	if _, _, cm := fake.got(); len(cm) != 1 {
 		t.Errorf("nudges = %v", cm)
 	}
 }

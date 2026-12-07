@@ -69,3 +69,26 @@ export async function waitForEvents(bridge: Bridge, agent: Agent | undefined, wr
   }
   return 0;
 }
+
+/**
+ * The check inside a turn: Claude Code runs it (`server.mjs --poll`) after
+ * every tool call, as a PostToolUse hook. It takes what waits for this agent
+ * at once, without waiting, so a session that works for an hour still hears
+ * a person within one tool call. Returns the messages, or '' for none.
+ */
+export async function checkMidTurn(bridge: Bridge, agent: Agent | undefined, timeoutMs = 4000): Promise<string> {
+  if (!agent) return '';
+  const out = await bridge.request<{ events?: number; text?: string }>('POST', '/v1/wait',
+    { agent: agent.id, secret: agent.secret, now: true }, AbortSignal.timeout(timeoutMs));
+  return out.events && out.text ? out.text : '';
+}
+
+/** What the PostToolUse hook prints to put messages in front of the session. */
+export function midTurnOutput(text: string): string {
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PostToolUse',
+      additionalContext: `Samrajya: new messages for you, arrived while you work. Deal with them now, before you go on.\n\n${text}`,
+    },
+  });
+}

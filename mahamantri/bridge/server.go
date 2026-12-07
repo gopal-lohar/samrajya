@@ -651,7 +651,9 @@ func (s *Server) TellPerson(ctx context.Context, text string) {
 
 // waitReason is why a ping is still waiting, for the note that tells the
 // person: a short key (one note per thread and key) and the sentence. An
-// empty key means say nothing (the person was told otherwise).
+// empty key means say nothing: the person was told otherwise, or a session
+// that is up reads it after its next tool call (see wait.go), so a "busy"
+// note would only stand in for a reply that is about to come.
 func (s *Server) waitReason(e Event) (string, string) {
 	if until := s.limitedUntil(); !until.IsZero() {
 		return "limit " + until.Format(time.RFC3339), "I'm at my usage limit until " + untilText(until) + ". It's queued, and I'll pick it up then."
@@ -661,7 +663,7 @@ func (s *Server) waitReason(e Event) (string, string) {
 		if !s.Live() {
 			return "offline", "I'm offline right now. It's queued, and I'll pick it up as soon as I'm back."
 		}
-		return "busy", "I haven't started on it yet because I'm busy with other work. It's queued, and I'll pick it up as soon as I can."
+		return "", "" // a session that is up reads it after its next tool call
 	}
 	a, err := s.Store.Agent(owner)
 	if err != nil {
@@ -683,7 +685,7 @@ func (s *Server) waitReason(e Event) (string, string) {
 	case AgentStarting:
 		return "starting", "I'm starting a session for it; it'll pick this up in a moment."
 	default:
-		return "busy", "I'm in the middle of a step on this work, and I'll read this as soon as that step ends."
+		return "", "" // working: it reads this after its next tool call
 	}
 }
 

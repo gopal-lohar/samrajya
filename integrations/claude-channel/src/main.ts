@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { agentFromEnv, Bridge } from './bridge.js';
 import { createChannel } from './channel.js';
-import { reportStopFailure, reportTurn, waitForEvents } from './hook.js';
+import { checkMidTurn, midTurnOutput, reportStopFailure, reportTurn, waitForEvents } from './hook.js';
 
 // Same default as mahamantri's bridge.discoveryFile.
 const discoveryPath = process.env.SAMRAJYA_BRIDGE_FILE ||
@@ -30,6 +30,19 @@ if (process.argv[2] === '--turn') {
     await reportTurn(process.argv[3] === 'start' ? 'start' : 'end', new Bridge(discoveryPath), agent);
   } catch {
     // The supervisor copes with a missed turn report.
+  }
+  process.exit(0);
+}
+
+if (process.argv[2] === '--poll') {
+  // A hook after each tool call: hand the session what waits, at once.
+  // Never block or fail the session: on any error, say nothing.
+  process.stdin.resume().on('error', () => {});
+  try {
+    const text = await checkMidTurn(new Bridge(discoveryPath), agent);
+    if (text) process.stdout.write(midTurnOutput(text));
+  } catch {
+    // mahamantri is restarting: the waiter at the turn's end still delivers.
   }
   process.exit(0);
 }

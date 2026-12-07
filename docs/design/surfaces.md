@@ -168,6 +168,16 @@ a new waiter.
   marks the session in a turn. The waiter reports the previous turn's end
   before it waits, so the two cannot race.
 - A newer waiter for an agent replaces an older one.
+- A session in a turn does not wait for it to end. After every tool call
+  its `PostToolUse` hook asks `/v1/wait` with `now`: what waits is handed
+  over at once, without registering a waiter or restarting the turn (so a
+  turn that runs too long is still noticed), and the hook gives it to the
+  session as `additionalContext`. Turns can run an hour; before this, a
+  person was not heard for that hour and got an "in the middle of a step"
+  note instead. That note, and the main's "busy" one, are gone: a session
+  that is up reads the message within one tool call. A single long tool
+  call (a test run) still delays it, so long commands belong in the
+  background.
 - If a session is between turns with no waiter while a message has waited
   90s, the supervisor relaunches it with the message in its brief. Delivery
   therefore does not depend on the hook alone.

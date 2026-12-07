@@ -46,7 +46,8 @@ policy for new ones:
   - A trusted person's ping on an issue nobody works on starts a worker for
     it (`startsWork`, default on). An issue is a piece of work.
   - Pings get a 👀, and Senapati's Linear status shows problems.
-  - A ping left waiting `nudgeAfter` (15m) is answered with why.
+  - A ping left waiting `nudgeAfter` (15m) is answered with why, when no
+    session can read it (offline, queued, at the usage limit).
   - Replies are posted as Senapati, whoever the session's connector belongs
     to.
 - **Telegram** (`telegram:`; on when `botToken` is set). A bot you write to.
@@ -63,7 +64,8 @@ policy for new ones:
   - Voice notes, photos and documents arrive as attachments a session can
     fetch. Replies can carry files: images go as photos, anything else as
     documents. On Linear, files are uploaded and linked in the comment.
-  - Messages waiting `nudgeAfter` (2m) are answered with why.
+  - Messages waiting `nudgeAfter` (2m) are answered with why, when no
+    session can read them (offline, queued, at the usage limit).
   - Use a bot of its own for each mahamantri: two programs polling one bot
     steal each other's messages.
   - Telegram keeps undelivered messages for 24 hours. Messages sent while
@@ -92,9 +94,10 @@ registered in `main.go` with its policy.
 
 **How messages reach a session.** Each session's plugin attaches it as its
 agent, with a per-launch secret: a replaced session can no longer act. Its
-first work comes as its launch prompt. Between turns, a waiter hook (Claude
-Code's `asyncRewake`) waits for new messages and wakes the session with
-them. Claude Code's channels are not used: an account's policy can switch
+first work comes as its launch prompt. While it works, a hook after every
+tool call hands it new messages at once, so it reads them within one tool
+call. Between turns, a waiter hook (Claude Code's `asyncRewake`) waits for
+new messages and wakes the session with them. Claude Code's channels are not used: an account's policy can switch
 them off.
 
 `mode: opencode` runs one main session on an `opencode serve` server, prompted

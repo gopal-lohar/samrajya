@@ -13,7 +13,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { agentFromEnv, Bridge, type Agent } from '../src/bridge.js';
 import { createChannel, instructions, notAnAgent, toolsFor } from '../src/channel.js';
-import { waitForEvents } from '../src/hook.js';
+import { checkMidTurn, waitForEvents } from '../src/hook.js';
 
 const MAIN: Agent = { id: 'main', secret: 'm' };
 const server = fileURLToPath(new URL('../../plugin/server.mjs', import.meta.url));
@@ -78,7 +78,7 @@ class FakeBridge {
     if (url.pathname === '/v1/wait') {
       if (body.secret === 'stale') return send(403, { error: 'stale secret' });
       if (this.superseded) return send(200, { superseded: true });
-      if (!this.waiting.length) await this.sleep(Math.min(body.seconds, 2) * 1000);
+      if (!this.waiting.length && !body.now) await this.sleep(Math.min(body.seconds, 2) * 1000);
       const text = this.waiting.splice(0).join('\n\n');
       return send(200, text ? { events: 1, text } : { events: 0 });
     }
@@ -137,11 +137,13 @@ async function until(cond: () => boolean, what: string, ms = 5000) {
 
 /** Runs the bundled server as a hook, the way Claude Code does. */
 function hook(args: string[], env: Record<string, string>, stdin = '{}') {
-  return new Promise<{ code: number; stderr: string }>((resolve) => {
-    const child = spawn(process.execPath, [server, ...args], { env: { ...process.env, SAMRAJYA_AGENT: '', ...env }, stdio: ['pipe', 'ignore', 'pipe'] });
+  return new Promise<{ code: number; stderr: string; stdout: string }>((resolve) => {
+    const child = spawn(process.execPath, [server, ...args], { env: { ...process.env, SAMRAJYA_AGENT: '', ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
+    let stdout = '';
     child.stderr.on('data', (d) => { stderr += d; });
-    child.on('exit', (code) => resolve({ code: code ?? -1, stderr }));
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.on('close', (code) => resolve({ code: code ?? -1, stderr, stdout }));
     child.stdin.end(stdin);
   });
 }
@@ -306,6 +308,31 @@ test('the bundled waiter hook reports the turn\'s end, then exits 2 with the mes
   assert.ok(turn >= 0 && turn < wait, 'turn end reported before waiting');
   assert.deepEqual(bridge.requests[turn]?.body, { agent: 'w-T3', secret: 's3', state: 'end' });
   assert.equal((await hook(['--wait'], { ...agent, SAMRAJYA_AGENT: '' })).code, 0); // no agent: nothing to wait for
+});
+
+test('after a tool call, the session is handed waiting messages at once, and nothing else', { timeout: 20000 }, async (t) => {
+  const bridge = new FakeBridge();
+  const { agent, discoveryPath } = await hookDir(t, bridge);
+  const started = Date.now();
+  const none = await hook(['--poll'], agent, JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash' }));
+  assert.equal(none.code, 0);
+  assert.equal(none.stdout, '');
+  assert.ok(Date.now() - started < 5000, 'the check does not wait');
+  assert.deepEqual(bridge.requests.find((r) => r.path === '/v1/wait')?.body, { agent: 'w-T3', secret: 's3', now: true });
+  bridge.say('[event chat:1:2] stop, use the other PR');
+  const got = await hook(['--poll'], agent);
+  assert.equal(got.code, 0);
+  const out = JSON.parse(got.stdout);
+  assert.equal(out.hookSpecificOutput.hookEventName, 'PostToolUse');
+  assert.match(out.hookSpecificOutput.additionalContext, /^Samrajya: new messages for you[^]*\[event chat:1:2\] stop, use the other PR/);
+  assert.equal(bridge.requests.filter((r) => r.path === '/v1/turn').length, 0, 'a turn in progress is not reported');
+  // No agent, or mahamantri down: nothing, and the session goes on.
+  assert.equal((await hook(['--poll'], { ...agent, SAMRAJYA_AGENT: '' })).stdout, '');
+  assert.equal(await checkMidTurn(new Bridge(discoveryPath), undefined), '');
+  await bridge.close();
+  const down = await hook(['--poll'], agent);
+  assert.equal(down.code, 0);
+  assert.equal(down.stdout, '');
 });
 
 test('the StopFailure hook ends the agent\'s turn with what Claude Code said, and reports the usage limit', { timeout: 20000 }, async (t) => {

@@ -191,9 +191,10 @@ the parsed reset time, or when a tool call arrives more than a minute after
 it was set (proof that turns run again). After it clears, agents with work
 are resumed one at a time, main first. Senapati's Linear status shows only
 problems. A waiting ping's note says the real reason: queued behind N,
-starting, its worker mid-step, at the limit, or offline. A follow-up such as
-"stop" waits for the worker's current step; a hard stop is
-`samrajya_stop_agent` or Remote Control.
+starting, at the limit, or offline. A session that is up gets no note: it
+is handed the message after its next tool call (surfaces.md, Delivery), so
+a follow-up such as "stop" reaches a working worker within one tool call; a
+hard stop is `samrajya_stop_agent` or Remote Control.
 
 ## Expansion seams
 

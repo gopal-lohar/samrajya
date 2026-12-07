@@ -59,6 +59,63 @@ func TestAWaiterIsHandedEachEventOnce(t *testing.T) {
 	}
 }
 
+// A session in a turn is handed what waits after a tool call, at once and
+// once, without becoming the waiter or restarting its turn.
+func TestASessionInATurnIsHandedMessagesAtOnce(t *testing.T) {
+	r, _ := chatRig(t)
+	r.tick()
+	main := mustAgent(t, r, MainAgent)
+	hook := &client{t: t, url: r.url, token: "tok"}
+	now := func() map[string]any {
+		_, out := hook.do("POST", "/v1/wait", map[string]any{"agent": MainAgent, "secret": main.Secret, "now": true})
+		return out
+	}
+	if code, _ := hook.do("POST", "/v1/wait", map[string]any{"agent": MainAgent, "secret": "stale", "now": true}); code != http.StatusForbidden {
+		t.Errorf("stale secret: %d", code)
+	}
+	if out := now(); out["events"] != float64(0) {
+		t.Fatalf("nothing waiting: %v", out)
+	}
+	hook.do("POST", "/v1/turn", map[string]any{"agent": MainAgent, "secret": main.Secret, "state": "start"})
+	started := mustAgent(t, r, MainAgent).TurnAt
+	r.advance(40 * time.Minute)
+	r.s.Receive(chatMsg("1", "stop, wrong branch"))
+	out := now()
+	if text, _ := out["text"].(string); out["events"] != float64(1) || !strings.Contains(text, "> stop, wrong branch") {
+		t.Fatalf("handed %v", out)
+	}
+	if a := mustAgent(t, r, MainAgent); !a.InTurn || !a.TurnAt.Equal(started) {
+		t.Errorf("turn restarted: in %v at %v, started %v", a.InTurn, a.TurnAt, started)
+	}
+	if out := now(); out["events"] != float64(0) {
+		t.Errorf("handed over twice: %v", out)
+	}
+	r.s.mu.Lock()
+	_, waiting := r.s.waiters[MainAgent]
+	_, listened := r.s.lastWaiter[MainAgent]
+	r.s.mu.Unlock()
+	if waiting || listened {
+		t.Error("a check from a turn counted as a waiter")
+	}
+}
+
+// Nobody is told "busy": a session that is up reads the message after its
+// next tool call.
+func TestNoBusyNoteForASessionThatIsUp(t *testing.T) {
+	r, _ := chatRig(t)
+	r.tick()
+	r.attach(MainAgent)
+	r.keepAlive()
+	r.s.Receive(chatMsg("1", "hello"))
+	pending, err := r.s.Store.PendingFor("", 0)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending %v %v", pending, err)
+	}
+	if reason, why := r.s.waitReason(pending[0]); reason != "" || why != "" {
+		t.Errorf("main up: %q %q", reason, why)
+	}
+}
+
 // A session that stopped listening is relaunched with what waits for it in
 // its brief; one that listens is left alone.
 func TestADeafSessionIsRelaunchedWithItsEvents(t *testing.T) {

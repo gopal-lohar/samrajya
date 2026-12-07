@@ -13,6 +13,11 @@ each worker) loads this plugin. It:
   exits 2 with them, which wakes the session with them as input. Mahamantri
   hands each message over once. A session whose waiter is gone is relaunched
   by mahamantri, with the waiting messages in its launch brief.
+- **hands it messages while it works.** After every tool call, its
+  `PostToolUse` hook (`--poll`) takes what waits for the agent at once and
+  puts it in front of the session (`additionalContext`). A person is heard
+  within one tool call, not when a long turn ends. It never blocks: no
+  messages or mahamantri down, it prints nothing.
 - **gives it its tools.** All agents get:
   - `samrajya_accept`: accept a message into a task, or alone for a message
     answered on the spot;
