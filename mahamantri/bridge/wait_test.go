@@ -87,3 +87,64 @@ func TestADeafSessionIsRelaunchedWithItsEvents(t *testing.T) {
 		t.Errorf("brief %q", b)
 	}
 }
+
+// A turn that ends on an error (here, Claude Code logged out) has ended: the
+// main is not reported as busy in one step, the person is told what Claude
+// Code said, once, and the session is relaunched with what waits for it
+// after failedTurnRetry, until a turn ends normally.
+func TestATurnThatFailsEndsTheTurnAndIsRetried(t *testing.T) {
+	r, chat := chatRig(t)
+	r.s.Home = "chat:1"
+	r.tick()
+	r.attach(MainAgent)
+	a := mustAgent(t, r, MainAgent)
+	turn := func(secret string, body map[string]any) {
+		body["agent"], body["secret"] = MainAgent, secret
+		if code, out := r.cli[MainAgent].do("POST", "/v1/turn", body); code != http.StatusOK {
+			t.Fatalf("turn %v: %d %v", body, code, out)
+		}
+	}
+	login := "Login reached its time limit · Please run /login"
+	turn(a.Secret, map[string]any{"state": "start"})
+	turn(a.Secret, map[string]any{"state": "end", "error": "authentication_failed", "message": login})
+	if a := mustAgent(t, r, MainAgent); a.InTurn || a.TurnError != login {
+		t.Fatalf("after a failed turn: inTurn %v, turnError %q", a.InTurn, a.TurnError)
+	}
+	got := chat.got()
+	if len(got) != 1 || !strings.Contains(got[0], login) {
+		t.Fatalf("told the person %v", got)
+	}
+	r.s.Receive(chatMsg("1", "is there a problem?"))
+	for range 4 { // 20 minutes, no waiter
+		r.advance(5 * time.Minute)
+		r.keepAlive()
+		r.tick()
+		if l := r.l.launched(); len(l) > 1 {
+			break
+		}
+	}
+	for _, m := range chat.got() {
+		if strings.Contains(m, "in one step") {
+			t.Errorf("a session whose turn failed was reported busy: %q", m)
+		}
+	}
+	r.tick() // launches it again
+	l := r.l.launched()
+	if len(l) != 2 || !strings.Contains(r.l.briefs[l[1]], "is there a problem?") {
+		t.Fatalf("not relaunched with the waiting message: %v", l)
+	}
+	// The new session fails the same way: not told again.
+	r.attach(MainAgent)
+	b := mustAgent(t, r, MainAgent)
+	turn(b.Secret, map[string]any{"state": "start"})
+	turn(b.Secret, map[string]any{"state": "end", "error": "authentication_failed", "message": login})
+	if n := len(chat.got()); n != 1 {
+		t.Errorf("the same error was told again: %v", chat.got())
+	}
+	// Fixed: a turn that ends normally clears it.
+	turn(b.Secret, map[string]any{"state": "start"})
+	turn(b.Secret, map[string]any{"state": "end"})
+	if a := mustAgent(t, r, MainAgent); a.TurnError != "" {
+		t.Errorf("turnError after a good turn: %q", a.TurnError)
+	}
+}

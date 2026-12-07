@@ -245,11 +245,15 @@ func (sv *Supervisor) check(ctx context.Context, a Agent, byName map[string]Sess
 			return
 		}
 		if sv.deaf(a) {
-			// Its waiter is gone (the hook failed, or Claude Code ended it),
-			// so it would never hear of what waits for it: relaunch it, with
-			// those events in its brief.
-			sv.Logger.Printf("supervisor: %s (%s) has events waiting and no waiter; relaunching it", a.ID, a.Name)
-			sv.retire(ctx, a, byName, "it stopped listening for new events")
+			// Its waiter is gone (the hook failed, Claude Code ended it, or
+			// its turn ended on an error), so it would never hear of what
+			// waits for it: relaunch it, with those events in its brief.
+			why := "it stopped listening for new events"
+			if a.TurnError != "" {
+				why = "its last turn failed: " + a.TurnError
+			}
+			sv.Logger.Printf("supervisor: %s (%s) has events waiting and no waiter (%s); relaunching it", a.ID, a.Name, why)
+			sv.retire(ctx, a, byName, why)
 			return
 		}
 		if a.InTurn && sv.stuck(a) && !a.StuckNoted.Equal(a.TurnAt) {
@@ -288,10 +292,20 @@ func (sv *Supervisor) check(ctx context.Context, a Agent, byName map[string]Sess
 // is between turns and has no waiter, before the session is relaunched.
 const deafAfter = 90 * time.Second
 
-// deaf: the agent is between turns, has had no waiter for a while, and an
-// event has waited deafAfter to be handed to it.
+// failedTurnRetry is how long after a turn that ended on an error the
+// session is relaunched to try again, if events wait for it: a relaunch
+// sooner would most likely fail the same way.
+const failedTurnRetry = 15 * time.Minute
+
+// deaf: the agent is between turns, has had no waiter for a while (since
+// a turn that failed, failedTurnRetry), and an event has waited deafAfter
+// to be handed to it.
 func (sv *Supervisor) deaf(a Agent) bool {
-	if a.InTurn || sv.Server.Listening(a.ID) || sv.now().Sub(a.TurnAt) < deafAfter {
+	quiet := deafAfter
+	if a.TurnError != "" {
+		quiet = failedTurnRetry
+	}
+	if a.InTurn || sv.Server.Listening(a.ID) || sv.now().Sub(a.TurnAt) < quiet {
 		return false
 	}
 	p, _ := sv.Store.PendingFor(a.ID, max(a.DeliveredSeq, a.BriefSeq))

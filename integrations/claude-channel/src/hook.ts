@@ -1,9 +1,12 @@
 import { Bridge, BridgeError, type Agent } from './bridge.js';
 
 // Claude Code's StopFailure hook, run as `server.mjs --stop-failure` with the
-// hook's JSON on stdin when a turn ends on the usage limit. It tells
-// mahamantri, which tells the people waiting, launches nothing until the
-// limit resets, and then resumes the work. Only Samrajya's agents report.
+// hook's JSON on stdin when a turn ends on an error instead of its Stop hook.
+// It tells mahamantri the turn ended and what Claude Code said (logged out,
+// usage limit, API down), so the session is not taken for busy and the
+// person hears why it cannot work. A usage limit is also reported as such:
+// mahamantri tells the people waiting, launches nothing until the limit
+// resets, and then resumes the work. Only Samrajya's agents report.
 
 export interface StopFailure {
   cwd?: string;
@@ -13,10 +16,14 @@ export interface StopFailure {
 }
 
 export async function reportStopFailure(input: StopFailure, bridge: Bridge, agent?: Agent): Promise<boolean> {
-  if (input.error !== 'rate_limit' || !agent) return false;
-  await bridge.request('POST', '/v1/limit', {
-    message: input.last_assistant_message ?? '', details: input.error_details ?? '', agent: agent.id, secret: agent.secret,
-  });
+  if (!agent) return false;
+  const error = input.error || 'unknown';
+  if (error === 'rate_limit') {
+    await bridge.request('POST', '/v1/limit', {
+      message: input.last_assistant_message ?? '', details: input.error_details ?? '', agent: agent.id, secret: agent.secret,
+    });
+  }
+  await reportTurn('end', bridge, agent, { error, message: input.last_assistant_message || input.error_details || '' });
   return true;
 }
 
@@ -26,9 +33,10 @@ export async function reportStopFailure(input: StopFailure, bridge: Bridge, agen
  * can tell a long step from a stuck or idle session. Only Samrajya's agents
  * report.
  */
-export async function reportTurn(state: 'start' | 'end', bridge: Bridge, agent?: Agent): Promise<boolean> {
+export async function reportTurn(state: 'start' | 'end', bridge: Bridge, agent?: Agent,
+  failure?: { error: string; message: string }): Promise<boolean> {
   if (!agent) return false;
-  await bridge.request('POST', '/v1/turn', { agent: agent.id, secret: agent.secret, state }, AbortSignal.timeout(5000));
+  await bridge.request('POST', '/v1/turn', { agent: agent.id, secret: agent.secret, state, ...failure }, AbortSignal.timeout(failure ? 15000 : 5000));
   return true;
 }
 

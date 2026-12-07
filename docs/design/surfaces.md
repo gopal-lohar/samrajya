@@ -171,6 +171,13 @@ a new waiter.
 - If a session is between turns with no waiter while a message has waited
   90s, the supervisor relaunches it with the message in its brief. Delivery
   therefore does not depend on the hook alone.
+- A turn that ends on an error runs Claude Code's `StopFailure` hook, not
+  `Stop`, so no waiter starts. The plugin reports it as the turn's end with
+  the error (`/v1/turn`, `error`, `message`): the session is between turns,
+  not busy. The person (for the main) or the main (for a worker) is told
+  what Claude Code said, once per distinct error (`Agent.TurnError`, cleared
+  by a turn that ends normally). The relaunch above then waits 15 minutes
+  instead of 90s, since a sooner one would most likely fail the same way.
 
 ### Telegram
 

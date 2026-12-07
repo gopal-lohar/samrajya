@@ -22,7 +22,9 @@ tasks, replies, journal and memory. The design is in
 - **Sessions are supervised.** Lost sessions are replaced, and failed launches
   are retried, then reported. A session that stops listening is relaunched
   with what waits for it. A main session stuck in one step is reported to you
-  in your `home` conversation.
+  in your `home` conversation. A turn that ends on an error (Claude Code
+  logged out, the API down) is reported once with what Claude Code said,
+  and the session is retried every 15 minutes while messages wait.
 - **Usage limits are handled.** Nothing is launched while limited. The people
   waiting are told why, and the work resumes when the limit resets.
 - **External actions are journaled.** Every reply (or reaction) is recorded before it is

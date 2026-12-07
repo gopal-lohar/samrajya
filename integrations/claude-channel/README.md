@@ -26,7 +26,8 @@ each worker) loads this plugin. It:
   `samrajya_report`.
 - **reports turns and usage limits.** `UserPromptSubmit` marks a turn's start,
   and the waiter marks its end first, so mahamantri can tell a long step from
-  a stuck or idle session. `StopFailure` reports the usage limit.
+  a stuck or idle session. `StopFailure` (any error) reports the turn's end
+  with what Claude Code said, and the usage limit as such.
 
 Claude Code's channels are not used. An account's policy can switch them off,
 and then their events are dropped without a word.

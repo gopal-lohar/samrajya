@@ -308,15 +308,21 @@ test('the bundled waiter hook reports the turn\'s end, then exits 2 with the mes
   assert.equal((await hook(['--wait'], { ...agent, SAMRAJYA_AGENT: '' })).code, 0); // no agent: nothing to wait for
 });
 
-test('the StopFailure hook reports an agent hitting the usage limit, and nothing else', { timeout: 20000 }, async (t) => {
+test('the StopFailure hook ends the agent\'s turn with what Claude Code said, and reports the usage limit', { timeout: 20000 }, async (t) => {
   const bridge = new FakeBridge();
   const { agent, discoveryPath } = await hookDir(t, bridge);
   const message = "You've hit your 5-hour limit · resets 7:10pm (UTC)";
   assert.equal((await hook(['--stop-failure'], { SAMRAJYA_BRIDGE_FILE: discoveryPath }, JSON.stringify({ error: 'rate_limit', last_assistant_message: message }))).code, 0);
-  assert.equal((await hook(['--stop-failure'], agent, JSON.stringify({ error: 'overloaded', last_assistant_message: 'busy' }))).code, 0);
+  assert.equal(bridge.requests.length, 0); // no agent: nothing reported
+  const login = 'Login reached its time limit · Please run /login';
+  assert.equal((await hook(['--stop-failure'], agent, JSON.stringify({ error: 'authentication_failed', last_assistant_message: login }))).code, 0);
   assert.equal(bridge.requests.filter((r) => r.path === '/v1/limit').length, 0);
+  assert.deepEqual(bridge.requests.filter((r) => r.path === '/v1/turn').map((r) => r.body),
+    [{ agent: 'w-T3', secret: 's3', state: 'end', error: 'authentication_failed', message: login }]);
   assert.equal((await hook(['--stop-failure'], agent, JSON.stringify({ error: 'rate_limit', last_assistant_message: message, error_details: '429' }))).code, 0);
   assert.deepEqual(bridge.requests.find((r) => r.path === '/v1/limit')?.body, { message, details: '429', agent: 'w-T3', secret: 's3' });
+  assert.deepEqual(bridge.requests.filter((r) => r.path === '/v1/turn').at(-1)?.body,
+    { agent: 'w-T3', secret: 's3', state: 'end', error: 'rate_limit', message });
 });
 
 test('the turn-start hook reports an agent\'s turns, and nothing for a session that is no agent', { timeout: 20000 }, async (t) => {

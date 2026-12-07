@@ -80,6 +80,11 @@ type Agent struct {
 	// TurnAt; when not, TurnAt is when the last turn ended.
 	InTurn bool      `json:"inTurn,omitempty"`
 	TurnAt time.Time `json:"turnAt,omitempty"`
+	// TurnError is what Claude Code said when the session's last turn ended
+	// on an error (logged out, usage limit, API down); empty once a turn
+	// ends normally. It outlives a relaunch, so a session that fails the
+	// same way again is not reported again.
+	TurnError string `json:"turnError,omitempty"`
 
 	Failures int       `json:"failures,omitempty"`
 	RetryAt  time.Time `json:"retryAt,omitempty"`

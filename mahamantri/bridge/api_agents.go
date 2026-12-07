@@ -1,8 +1,11 @@
 package bridge
 
 import (
+	"context"
 	"crypto/subtle"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -23,11 +26,19 @@ func (s *Server) hookAgent(agent, secret string) (string, bool) {
 // turn records that an agent's session started or ended a turn (its
 // UserPromptSubmit and Stop hooks), so the supervisor can tell a session
 // working on a long step from a stuck or idle one.
+//
+// A turn that ends on an error (the StopFailure hook: logged out, usage
+// limit, API down) has ended all the same: Claude Code runs no Stop hook
+// then, so without this the session would look busy while it sits at its
+// prompt, and no waiter would hand it what arrives. The person is told what
+// Claude Code said, once per error; a usage limit is told by its own path.
 func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Agent  string `json:"agent"`
-		Secret string `json:"secret"`
-		State  string `json:"state"`
+		Agent   string `json:"agent"`
+		Secret  string `json:"secret"`
+		State   string `json:"state"`
+		Error   string `json:"error"`
+		Message string `json:"message"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -41,10 +52,35 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "unknown agent or stale secret")
 		return
 	}
-	_, err := s.Store.UpdateAgent(agent, func(a *Agent) error {
+	failure := ""
+	if body.State == "end" && body.Error != "" {
+		failure = strings.TrimSpace(body.Message)
+		if failure == "" {
+			failure = body.Error
+		}
+		failure = truncate(failure, 300)
+	}
+	var before Agent
+	a, err := s.Store.UpdateAgent(agent, func(a *Agent) error {
+		before = *a
 		a.InTurn, a.TurnAt = body.State == "start", s.now()
+		if body.State == "end" {
+			a.TurnError = failure
+		}
 		return nil
 	})
+	if err == nil && failure != "" && failure != before.TurnError && body.Error != "rate_limit" {
+		s.Logger.Printf("bridge: %s's turn ended on an error (%s): %s", agent, body.Error, failure)
+		retry := failedTurnRetry.Round(time.Minute)
+		if a.ID == MainAgent {
+			s.TellPerson(context.WithoutCancel(r.Context()), fmt.Sprintf("Samrajya's main session can't work: Claude Code stopped it with %q. "+
+				"Messages wait until that is fixed; I try again every %s.", failure, retry))
+		} else {
+			s.NoticeFor(MainAgent, fmt.Sprintf("turn-error-%s-%d", a.ID, a.TurnAt.Unix()), "turn_error",
+				fmt.Sprintf("Worker %s (task %s) can't work: Claude Code stopped it with %q. It is relaunched every %s until that is fixed.",
+					a.ID, a.TaskID, failure, retry))
+		}
+	}
 	reply(w, map[string]any{"ok": true}, err)
 }
 

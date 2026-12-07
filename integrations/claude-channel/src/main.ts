@@ -18,7 +18,7 @@ if (process.argv[2] === '--stop-failure') {
   try {
     await reportStopFailure(JSON.parse(raw), new Bridge(discoveryPath), agent);
   } catch (error) {
-    console.error(`samrajya: could not report the usage limit: ${error instanceof Error ? error.message : error}`);
+    console.error(`samrajya: could not report the failed turn: ${error instanceof Error ? error.message : error}`);
   }
   process.exit(0);
 }

@@ -1,9 +1,8 @@
 {
-  "description": "Tell Samrajya when a session hits the usage limit and when an agent's turns start and end, and wait for new messages for the agent between turns, waking it when they arrive",
+  "description": "Tell Samrajya when an agent's turns start and end, also on an error (logged out, the usage limit), and wait for new messages for the agent between turns, waking it when they arrive",
   "hooks": {
     "StopFailure": [
       {
-        "matcher": "rate_limit",
         "hooks": [
           {
             "type": "command",
