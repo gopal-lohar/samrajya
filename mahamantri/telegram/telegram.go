@@ -39,11 +39,15 @@ type Bot struct {
 	Token string
 	// URL replaces Telegram's Bot API base (for testing).
 	URL string
-	// TrustedUsers are the user ids whose messages are taken; others are
-	// dropped (and logged), so strangers cannot spend the account's usage.
+	// TrustedUsers are the user ids whose messages are taken as the
+	// person's own. LimitedUsers' messages are taken too, untrusted (see
+	// bridge.Inbound.Limited). Everyone else's are dropped and logged with
+	// their id, so strangers cannot spend the account's usage and a new
+	// person can be added after messaging the bot once.
 	TrustedUsers map[int64]bool
-	// Chats are group chats messages are also taken from (from trusted
-	// users only). Private chats with a trusted user always are.
+	LimitedUsers map[int64]bool
+	// Chats are group chats messages are also taken from (from trusted or
+	// limited users only). Private chats with them always are.
 	Chats map[int64]bool
 	// ReceivedEmoji is the reaction a stored message gets; empty: none.
 	ReceivedEmoji string
@@ -131,6 +135,18 @@ type user struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	Username  string `json:"username"`
+}
+
+// label is who the user is, for the log: name and @username.
+func (u user) label() string {
+	l := strings.TrimSpace(u.FirstName + " " + u.LastName)
+	if u.Username != "" {
+		l = strings.TrimSpace(l + " (@" + u.Username + ")")
+	}
+	if l == "" {
+		l = "someone with no name"
+	}
+	return fmt.Sprintf("%q", l)
 }
 
 func (u user) name() string {
@@ -251,8 +267,9 @@ func (b *Bot) inbound(m *message, edited bool) (bridge.Inbound, bool, string) {
 	switch {
 	case m.From == nil || m.From.IsBot:
 		return bridge.Inbound{}, false, "not from a person"
-	case !b.TrustedUsers[m.From.ID]:
-		return bridge.Inbound{}, false, fmt.Sprintf("from user %d, who is not trusted (telegram.trustedUserIDs)", m.From.ID)
+	case !b.TrustedUsers[m.From.ID] && !b.LimitedUsers[m.From.ID]:
+		return bridge.Inbound{}, false, fmt.Sprintf("from %s, user id %d, who is not listed: to let them in, add %d to telegram.limitedUserIDs (or trustedUserIDs)",
+			m.From.label(), m.From.ID, m.From.ID)
 	case m.Chat.Type != "private" && !b.Chats[m.Chat.ID]:
 		return bridge.Inbound{}, false, fmt.Sprintf("in chat %d, which is not listed (telegram.chatIDs)", m.Chat.ID)
 	}
@@ -265,7 +282,7 @@ func (b *Bot) inbound(m *message, edited bool) (bridge.Inbound, bool, string) {
 	in := bridge.Inbound{
 		ID: "telegram:" + chat + ":" + ref, Conversation: "telegram:" + chat, Title: title,
 		Thread: ref, Kind: "message", Author: m.From.name(), AuthorID: strconv.FormatInt(m.From.ID, 10),
-		Trusted: true, Ref: ref,
+		Trusted: b.TrustedUsers[m.From.ID], Limited: !b.TrustedUsers[m.From.ID], Ref: ref,
 	}
 	body := m.Text
 	if body == "" {

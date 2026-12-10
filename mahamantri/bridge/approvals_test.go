@@ -89,7 +89,13 @@ func TestADeployRunsOnlyOnceThePersonApprovesIt(t *testing.T) {
 	edit := chatMsg("6", "approve R1")
 	edit.Kind = "edit"
 	wrong := chatMsg("7", "approve R9")
-	for _, in := range []Inbound{stranger, elsewhere, quoted, quoted2, edit, wrong} {
+	// A known person let in with less privilege never approves, even
+	// marked trusted by mistake.
+	limited := chatMsg("10", "approve R1")
+	limited.Trusted, limited.Limited, limited.Author = false, true, "Ravi"
+	limited2 := chatMsg("11", "approve R1")
+	limited2.Limited, limited2.Author = true, "Ravi"
+	for _, in := range []Inbound{stranger, elsewhere, quoted, quoted2, edit, wrong, limited, limited2} {
 		r.s.Receive(in)
 	}
 	if up.count() != 0 {

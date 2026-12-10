@@ -186,7 +186,7 @@ var decisionRE = regexp.MustCompile(`(?im)^\s*(approve|approved|refuse|refused)\
 // It returns the request and whether it was approved; ok is false when the
 // message decides nothing.
 func (s *Server) decide(in Inbound) (Approval, bool, bool) {
-	if !in.Trusted || in.Kind == "edit" {
+	if !in.Privileged() || in.Kind == "edit" {
 		return Approval{}, false, false
 	}
 	body := in.Body

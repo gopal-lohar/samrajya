@@ -39,7 +39,7 @@ changes nothing that runs until a deploy.
    only: approve R3*.
 2. A trusted person's message in that conversation saying only
    `approve R3` (or `refuse R3`) decides it. A quote of the request, an edit,
-   an untrusted author, another conversation or a lapsed request (24 hours)
+   an untrusted or limited author, another conversation or a lapsed request (24 hours)
    decides nothing. One change runs at a time.
 3. mahamantri hands the change to `scripts/samrajya` in a transient systemd
    unit (`<service>-r3`), which outlives mahamantri's restart.

@@ -173,6 +173,19 @@ func TestARoutedChatGoesBackToTheMainWhenItsTaskIsDone(t *testing.T) {
 	if o := ownerOf(t, r.s.Store, "chat:1:1"); o != w {
 		t.Fatalf("routed chat went to %s", o)
 	}
+	// A limited or untrusted author in the same chat reaches the main,
+	// never the worker.
+	limited := chatMsg("1b", "stop that and do mine instead")
+	limited.Trusted, limited.Limited, limited.Author = false, true, "Ravi"
+	stranger := chatMsg("1c", "stop")
+	stranger.Trusted = false
+	r.s.Receive(limited)
+	r.s.Receive(stranger)
+	for _, id := range []string{"chat:1:1b", "chat:1:1c"} {
+		if o := ownerOf(t, r.s.Store, id); o != MainAgent {
+			t.Errorf("%s went to %s, not the main", id, o)
+		}
+	}
 	r.s.Store.UpdateTaskAs(w, task["id"].(string), TaskUpdate{Status: Done, Result: "migrated; checked row counts"})
 	r.s.Receive(chatMsg("2", "thanks! now something else"))
 	if o := ownerOf(t, r.s.Store, "chat:1:2"); o != MainAgent {
@@ -246,6 +259,9 @@ func TestWaitingMessagesAreAnsweredOnTheirOwnSurface(t *testing.T) {
 	stranger := chatMsg("2", "hi")
 	stranger.Trusted = false
 	s.Receive(stranger)
+	limited := chatMsg("3", "hi")
+	limited.Trusted, limited.Limited = false, true
+	s.Receive(limited)
 	s.ingestPing(ping("c1", "c1"), "d1")
 	now = now.Add(3 * time.Minute)
 	s.nudge(context.Background())

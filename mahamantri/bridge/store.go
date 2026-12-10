@@ -108,6 +108,7 @@ type Event struct {
 	Author      string       `json:"author,omitempty"`
 	AuthorID    string       `json:"authorId,omitempty"`
 	Trusted     bool         `json:"trusted"`
+	Limited     bool         `json:"limited,omitempty"`
 	Body        string       `json:"body"`
 	URL         string       `json:"url,omitempty"`
 	Delivery    string       `json:"delivery,omitempty"`
@@ -352,7 +353,7 @@ func inboundEvent(in Inbound) Event {
 		ID: in.ID, Source: SurfaceOf(in.Conversation), Kind: in.Kind, Conversation: in.Conversation,
 		Title: in.Title, Ref: in.Ref, ThreadID: in.Thread, InReplyTo: in.InReplyTo,
 		Links: in.Links, Attachments: in.Attachments,
-		Author: in.Author, AuthorID: in.AuthorID, Trusted: in.Trusted,
+		Author: in.Author, AuthorID: in.AuthorID, Trusted: in.Trusted, Limited: in.Limited,
 		Body: truncate(in.Body, maxBody), URL: in.URL, Delivery: in.Delivery,
 	}
 }
@@ -396,15 +397,16 @@ func (s *Store) ingestTx(tx *bolt.Tx, e Event) (bool, error) {
 //     makes a task and a worker for it;
 //  4. anything else goes to the main, which answers it or dispatches.
 //
-// Only trusted messages reach a worker: an untrusted one is the main's to
+// Only privileged messages (see Privileged) reach a worker or touch a task:
+// anyone else's, even in a conversation a worker owns, is the main's to
 // judge.
 func (s *Store) route(tx *bolt.Tx, e *Event) (string, error) {
-	if e.Conversation == "" {
+	if e.Conversation == "" || !e.Privileged() {
 		return MainAgent, nil
 	}
 	tasks := tx.Bucket(bTasks)
 	pol := s.policy(SurfaceOf(e.Conversation))
-	if e.InReplyTo != "" && e.Trusted {
+	if e.InReplyTo != "" {
 		if id := tx.Bucket(bPosted).Get([]byte(e.Conversation + "/" + e.InReplyTo)); id != nil {
 			var t Task
 			if err := getJSON(tasks, string(id), &t); err == nil {
@@ -447,7 +449,7 @@ func (s *Store) route(tx *bolt.Tx, e *Event) (string, error) {
 			return MainAgent, nil
 		}
 	}
-	if !e.Trusted || !pol.StartsWork {
+	if !pol.StartsWork {
 		return MainAgent, nil
 	}
 	n := NewTask{Title: e.Heading(), ThreadID: e.ThreadID, Links: e.Links}

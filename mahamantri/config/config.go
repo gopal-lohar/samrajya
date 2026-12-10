@@ -75,8 +75,13 @@ type Config struct {
 		// TrustedUserIDs are the Telegram users whose messages are taken;
 		// everyone else's are dropped. Required.
 		TrustedUserIDs []int64 `yaml:"trustedUserIDs"`
+		// LimitedUserIDs are people who may use Samrajya with less
+		// privilege. Their messages are taken (private chats and chatIDs
+		// groups) but arrive untrusted: they go to the main, never to a
+		// worker, and cannot approve requests (approve R<n>).
+		LimitedUserIDs []int64 `yaml:"limitedUserIDs"`
 		// ChatIDs are group chats messages are also taken from (private
-		// chats with a trusted user always are).
+		// chats with a trusted or limited user always are).
 		ChatIDs []int64 `yaml:"chatIDs"`
 		// ReceivedEmoji is a reaction for each stored message. Default
 		// none: Telegram's own read ticks already show it arrived.

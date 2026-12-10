@@ -601,7 +601,7 @@ func (s *Server) nudge(ctx context.Context) {
 	}
 	for _, e := range pending {
 		after := s.Store.policy(SurfaceOf(e.Conversation)).NudgeAfter
-		if e.NudgedAt != nil || e.Conversation == "" || !e.Trusted || after <= 0 || s.now().Sub(e.ReceivedAt) < after {
+		if e.NudgedAt != nil || e.Conversation == "" || !e.Privileged() || after <= 0 || s.now().Sub(e.ReceivedAt) < after {
 			continue
 		}
 		sf, err := s.surface(e.Conversation)

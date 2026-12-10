@@ -101,11 +101,13 @@ are journaled once, and agents are supervised on a server.
   `wanted` → `starting` → `live` → `stopped` (or `failed`). Separately: is it
   in a turn, since when, and when it last ended one.
 - **Router**, inside the ingest transaction:
-  1. The conversation is linked to a task → that task's owner. A finished
+  1. A message from an untrusted or limited author (see `Privileged`) → the
+     main, even in a conversation a worker owns.
+  2. The conversation is linked to a task → that task's owner. A finished
      task is reopened, not duplicated.
-  2. A Linear issue with no task, from a trusted author → a new task and a
+  3. A Linear issue with no task, from a trusted author → a new task and a
      new worker for it.
-  3. Anything else (untrusted authors, no issue, Samrajya notices for the
+  4. Anything else (no issue, Samrajya notices for the
      main) → the main.
   The main can start a worker for anything (`samrajya_dispatch`), and the
   same index makes a dispatch and a ping arriving together land on one task.

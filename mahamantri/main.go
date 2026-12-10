@@ -118,9 +118,12 @@ func run(configPath string) error {
 	var bot *telegram.Bot
 	if cfg.TelegramOn() {
 		bot = &telegram.Bot{Token: cfg.Telegram.BotToken, URL: cfg.Telegram.APIURL, ReceivedEmoji: cfg.Telegram.ReceivedEmoji, Logger: logger,
-			TrustedUsers: map[int64]bool{}, Chats: map[int64]bool{}}
+			TrustedUsers: map[int64]bool{}, LimitedUsers: map[int64]bool{}, Chats: map[int64]bool{}}
 		for _, id := range cfg.Telegram.TrustedUserIDs {
 			bot.TrustedUsers[id] = true
+		}
+		for _, id := range cfg.Telegram.LimitedUserIDs {
+			bot.LimitedUsers[id] = true
 		}
 		for _, id := range cfg.Telegram.ChatIDs {
 			bot.Chats[id] = true

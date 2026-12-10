@@ -125,6 +125,48 @@ func TestOnlyTrustedPeopleInAllowedChatsAreTaken(t *testing.T) {
 	}
 }
 
+// A limited user is heard like the person, in private and in listed
+// groups, but untrusted; a stranger is dropped and logged with their name
+// and id, so they can be added.
+func TestLimitedUsersAreTakenUntrustedAndStrangersLogged(t *testing.T) {
+	api, bot, srv := setup(t)
+	var logged strings.Builder
+	bot.Logger = log.New(&logged, "", 0)
+	bot.LimitedUsers = map[int64]bool{8: true}
+	stranger := msg(4, 9, 9, "private", "hi, can I use you?")
+	from := stranger["message"].(map[string]any)["from"].(map[string]any)
+	from["first_name"], from["last_name"], from["username"] = "Ravi", "Kumar", "ravik"
+	api.updates = []map[string]any{
+		msg(1, 7, 7, "private", "hello"),         // the person
+		msg(2, 8, 8, "private", "hi there"),      // a limited user, in private
+		msg(3, -100, 8, "group", "in the group"), // a limited user, in a listed group
+		stranger,
+		msg(5, -200, 8, "group", "elsewhere"), // a limited user, in another group
+	}
+	if err := bot.pollOnce(context.Background(), srv); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := srv.Store.Pending(0)
+	if len(p) != 3 {
+		t.Fatalf("pending %+v", p)
+	}
+	if !p[0].Trusted || p[0].Limited || !p[0].Privileged() {
+		t.Errorf("the person's message lost its trust: %+v", p[0])
+	}
+	for _, e := range p[1:] {
+		if e.Trusted || !e.Limited || e.Privileged() || e.Owner() != bridge.MainAgent || e.AuthorID != "8" {
+			t.Errorf("limited message %+v", e)
+		}
+	}
+	if !strings.Contains(bridge.RenderEvent(p[1]), "LIMITED access") {
+		t.Errorf("rendered %q", bridge.RenderEvent(p[1]))
+	}
+	l := logged.String()
+	if !strings.Contains(l, `"Ravi Kumar (@ravik)", user id 9`) || !strings.Contains(l, "add 9 to telegram.limitedUserIDs") {
+		t.Errorf("stranger not logged usefully: %q", l)
+	}
+}
+
 func TestRepliesVoiceAndEditsAreDescribed(t *testing.T) {
 	_, bot, _ := setup(t)
 	m := &message{MessageID: 20, From: &user{ID: 7, FirstName: "Asha"}, Caption: "listen",

@@ -34,7 +34,13 @@ linear:
 # a bot of its own.
 telegram:
   botToken: ""               # or set TELEGRAM_BOT_TOKEN
-  trustedUserIDs: []         # your Telegram user id; everyone else is ignored
+  trustedUserIDs: []         # your Telegram user id: full control
+  # limitedUserIDs: []       # people who may use it with less privilege: their
+  #                          # messages go to the main session, never to a
+  #                          # worker, and cannot approve deploys or restarts.
+  #                          # Anyone else is ignored, and logged with their
+  #                          # user id ("not listed"): have them message the
+  #                          # bot once, then add that id here.
   # chatIDs: []              # group chats to listen in too
   # nudgeAfter: "2m"
   # startsWork: false        # chats go to the main session, which dispatches

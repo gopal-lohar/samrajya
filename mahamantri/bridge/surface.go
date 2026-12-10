@@ -59,6 +59,10 @@ type Inbound struct {
 	// Trusted: the author may ask for work. Others' messages are
 	// information, not instructions.
 	Trusted bool
+	// Limited: the author is a known person the surface lets in with less
+	// privilege (telegram.limitedUserIDs). Their message is a request for
+	// the main to judge; it never counts as trusted (see Privileged).
+	Limited bool
 	Body    string
 	URL     string
 	// Delivery is the surface's id for this delivery, for the log.
@@ -84,6 +88,19 @@ type Attachment struct {
 	Name    string `json:"name,omitempty"`
 	Seconds int    `json:"seconds,omitempty"`
 }
+
+// Privileged is the one rule for what a message's author may direct:
+// only a trusted, unlimited author's message reaches a worker, opens or
+// reopens a task, answers a request (approve R<n>: deploy, restart,
+// restart_main) or is nudged about. Everyone else's goes to the main,
+// which judges it. Every privilege check goes through here.
+func Privileged(trusted, limited bool) bool { return trusted && !limited }
+
+// Privileged applies the rule to a message as it arrives.
+func (in Inbound) Privileged() bool { return Privileged(in.Trusted, in.Limited) }
+
+// Privileged applies the rule to a stored event.
+func (e Event) Privileged() bool { return Privileged(e.Trusted, e.Limited) }
 
 // Policy is how the core treats a surface's conversations.
 type Policy struct {

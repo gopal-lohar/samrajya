@@ -56,8 +56,12 @@ policy for new ones:
     one.
   - No reaction is added: Telegram's read ticks already show a message
     arrived (`receivedEmoji` adds one).
-  - Only `trustedUserIDs` are heard, in private chats, plus any `chatIDs`
-    groups.
+  - Only `trustedUserIDs` and `limitedUserIDs` are heard, in private
+    chats, plus any `chatIDs` groups. A limited user's messages arrive
+    untrusted: they go to the main session, never to a worker, and cannot
+    approve requests. Anyone else is dropped and logged with their user id
+    ("not listed"), so to add someone: have them message the bot once, then
+    put that id in `limitedUserIDs`.
   - A chat goes to the main session (`startsWork`, default off), which
     answers or dispatches. The worker reports in the chat, and your replies
     to its messages reach it.

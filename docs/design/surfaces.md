@@ -196,8 +196,14 @@ a new waiter.
 - They are stored together with the offset in one transaction, with ids
   `telegram:<chat>:<message>`. A crash between fetching and storing
   re-fetches, and the messages are kept once.
-- Only trusted users are heard (private chats, plus listed groups). Others
-  are dropped and logged: no reaction, no wake, no usage.
+- Only trusted and limited users are heard (private chats, plus listed
+  groups). Limited users' messages arrive with `trusted: false` and
+  `limited: true`. Others are dropped and logged with their name and user
+  id: no reaction, no wake, no usage.
+- What a message may direct is one rule, `bridge.Privileged`: only a
+  trusted, unlimited author's message reaches a worker, opens or reopens a
+  task, answers a request (`approve R<n>`) or is nudged about. Everything
+  else goes to the main, which judges it.
 - Replies use `reply_parameters` with `allow_sending_without_reply`, as plain
   text, split at 4096 bytes. A rate limit is waited out briefly rather than
   left uncertain.
