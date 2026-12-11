@@ -73,7 +73,7 @@ const tools = [
   },
   {
     name: 'samrajya_reply',
-    description: 'Post in a conversation as Samrajya, journaled, with files if you like: a Linear issue (a comment, in a thread), a Telegram chat (a message, replying to one). The way to answer anyone on a surface. Give body, files or both - or react alone, to put an emoji reaction on the message thread_id names (a plain acknowledgement: "good", "ok", "thanks"). A worker may reply only in its task\'s conversations, and by default in the first of them.',
+    description: 'Post in a conversation as Samrajya, journaled, with files if you like: a Linear issue (a comment, in a thread), a Telegram chat (a message, replying to one). The way to answer anyone on a surface. Give body, files or both, a question\'s answers as buttons - or react alone, to put an emoji reaction on the message thread_id names (a plain acknowledgement: "good", "ok", "thanks"). A worker may reply only in its task\'s conversations, and by default in the first of them.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -82,6 +82,8 @@ const tools = [
         body: str('The message (Markdown on Linear, plain text on Telegram)'),
         files: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of files to send with it (screenshots, documents; up to 10, 50 MB each): photos or documents on Telegram, attachments linked in the comment on Linear' },
         react: str('Instead of a message: an emoji to put on the message thread_id names (a Telegram message id, a Linear comment id), e.g. 👍. Telegram takes only its own reaction emoji.'),
+        buttons: { type: 'array', items: { type: 'string' }, description: 'For a question with set answers: up to 8 short answers (40 chars each) shown as buttons under the body (Telegram). A press comes back to you as a reply to this message whose text is the button\'s.' },
+        default: str('The recommended answer: one of buttons, shown green'),
         task_id: str('Task it is for'),
       },
       additionalProperties: false,
@@ -322,7 +324,7 @@ export function createChannel(opts: ChannelOptions) {
       case 'samrajya_tasks':
         return a.task_id ? bridge.request('GET', `/v1/tasks/${encodeURIComponent(a.task_id)}`) : bridge.request('GET', `/v1/tasks${a.all ? '?all=1' : ''}`);
       case 'samrajya_reply':
-        return bridge.request('POST', '/v1/reply', { conversation: a.conversation, threadId: a.thread_id, body: a.body, files: a.files, react: a.react, taskId: a.task_id });
+        return bridge.request('POST', '/v1/reply', { conversation: a.conversation, threadId: a.thread_id, body: a.body, files: a.files, react: a.react, buttons: a.buttons, default: a.default, taskId: a.task_id });
       case 'samrajya_action_intent':
         return bridge.request('POST', '/v1/actions', { taskId: a.task_id, kind: a.kind, target: a.target, intent: a.intent });
       case 'samrajya_action_result':

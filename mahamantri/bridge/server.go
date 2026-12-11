@@ -389,6 +389,10 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 		// React puts this emoji on the message ThreadID names instead of
 		// posting a new message.
 		React string `json:"react"`
+		// Buttons are answers to choose from, shown under the message
+		// where the surface can; Default is the recommended one.
+		Buttons []string `json:"buttons"`
+		Default string   `json:"default"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -400,6 +404,19 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 		return
 	case body.React == "" && strings.TrimSpace(body.Body) == "" && len(body.Files) == 0:
 		writeErr(w, http.StatusBadRequest, "body, files or react is required")
+		return
+	}
+	if len(body.Buttons) > 0 && (body.React != "" || len(body.Files) > 0 || strings.TrimSpace(body.Body) == "") {
+		writeErr(w, http.StatusBadRequest, "buttons go under a text body, without files or react")
+		return
+	}
+	if body.Default != "" && len(body.Buttons) == 0 {
+		writeErr(w, http.StatusBadRequest, "default names one of the buttons; there are none")
+		return
+	}
+	buttons, err := choiceButtons(body.Buttons, body.Default)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	files, err := checkFiles(body.Files)
@@ -431,6 +448,11 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 		writeErr(w, http.StatusBadRequest, sf.Name()+" cannot send files")
 		return
 	}
+	bd, canButtons := sf.(ButtonDeliverer)
+	if len(buttons) > 0 && !canButtons {
+		writeErr(w, http.StatusBadRequest, sf.Name()+" cannot show buttons: list the options in the body")
+		return
+	}
 	if body.TaskID == "" {
 		body.TaskID = task.ID
 	}
@@ -445,6 +467,9 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 	for _, f := range files {
 		intent += " [file " + f.Name + "]"
 	}
+	for _, b := range buttons {
+		intent += " [button " + b.Text + "]"
+	}
 	a, err := s.Store.IntendAs(agent, Action{TaskID: body.TaskID, Kind: sf.Name() + "_reply", Target: target, Intent: intent})
 	if err != nil {
 		reply(w, nil, err)
@@ -455,6 +480,10 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
 		posted, err = fd.DeliverFiles(ctx, conv, body.ThreadID, body.Body, files)
+	} else if len(buttons) > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		posted, err = bd.DeliverButtons(ctx, conv, body.ThreadID, body.Body, buttons)
 	} else {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
@@ -579,6 +608,7 @@ func (s *Server) Watch(ctx context.Context, every time.Duration) {
 		set(ctx, s.currentStatus())
 		s.nudge(ctx)
 		s.followApprovals(ctx)
+		s.showBoard(ctx)
 		select {
 		case <-ctx.Done():
 			off, cancel := context.WithTimeout(context.Background(), 5*time.Second)

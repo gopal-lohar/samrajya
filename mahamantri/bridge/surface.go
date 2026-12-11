@@ -221,6 +221,66 @@ type FileDeliverer interface {
 	DeliverFiles(ctx context.Context, conv, thread, body string, files []File) (Posted, error)
 }
 
+// Button is an option under a message. A press answers the message: it
+// arrives as a reply to it (Kind "button") whose body is the button's Text.
+// A button with a URL opens it instead.
+type Button struct {
+	Text  string `json:"text"`
+	URL   string `json:"url,omitempty"`
+	Style string `json:"style,omitempty"` // StyleDefault, StyleDanger or none
+}
+
+// Button styles.
+const (
+	// StyleDefault marks the recommended answer (green on Telegram).
+	StyleDefault = "default"
+	// StyleDanger marks a refusal (red).
+	StyleDanger = "danger"
+)
+
+// ButtonDeliverer is a surface that can put buttons under a message (a
+// Telegram chat). It returns the message the buttons are on.
+type ButtonDeliverer interface {
+	DeliverButtons(ctx context.Context, conv, thread, body string, buttons []Button) (Posted, error)
+}
+
+// Limits on a reply's buttons: few enough to read on a phone.
+const (
+	maxButtons    = 8
+	maxButtonText = 40
+)
+
+// choiceButtons turns a reply's options into buttons, def (one of them)
+// marked as the recommended one.
+func choiceButtons(options []string, def string) ([]Button, error) {
+	if len(options) > maxButtons {
+		return nil, fmt.Errorf("at most %d buttons", maxButtons)
+	}
+	seen := map[string]bool{}
+	var out []Button
+	for _, o := range options {
+		o = strings.TrimSpace(o)
+		switch {
+		case o == "":
+			return nil, fmt.Errorf("a button needs text")
+		case len([]rune(o)) > maxButtonText:
+			return nil, fmt.Errorf("button %q is longer than %d characters: say the detail in the body", o, maxButtonText)
+		case seen[o]:
+			return nil, fmt.Errorf("button %q is given twice", o)
+		}
+		seen[o] = true
+		b := Button{Text: o}
+		if o == strings.TrimSpace(def) {
+			b.Style = StyleDefault
+		}
+		out = append(out, b)
+	}
+	if def = strings.TrimSpace(def); def != "" && !seen[def] {
+		return nil, fmt.Errorf("default %q is not one of the buttons", def)
+	}
+	return out, nil
+}
+
 // Reactor is a surface that can put an emoji reaction on a message (a chat
 // message, a Linear comment): a plain acknowledgement without a new message.
 type Reactor interface {

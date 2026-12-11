@@ -436,11 +436,19 @@ func (s *Server) askRestart(w http.ResponseWriter, r *http.Request, agent string
 	if detail != "" {
 		text += "\n\n" + detail
 	}
-	text += "\n\nTo go ahead, send a message that says only: approve " + a.ID +
-		"\nTo say no: refuse " + a.ID + "\n(This request lapses in 24 hours.)"
 	dctx, dcancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer dcancel()
-	posted, err := sf.Deliver(dctx, conv, body.ThreadID, text)
+	var posted Posted
+	// A press sends the button's text, which is the typed answer itself.
+	if bd, ok := sf.(ButtonDeliverer); ok {
+		text += "\n\nTap Approve to go ahead, or Refuse. (Typing approve " + a.ID + " works too. This request lapses in 24 hours.)"
+		posted, err = bd.DeliverButtons(dctx, conv, body.ThreadID, text, []Button{
+			{Text: "Approve " + a.ID, Style: StyleDefault}, {Text: "Refuse " + a.ID, Style: StyleDanger}})
+	} else {
+		text += "\n\nTo go ahead, send a message that says only: approve " + a.ID +
+			"\nTo say no: refuse " + a.ID + "\n(This request lapses in 24 hours.)"
+		posted, err = sf.Deliver(dctx, conv, body.ThreadID, text)
+	}
 	if err != nil {
 		s.Store.updateApproval(a.ID, []string{Asked}, func(x *Approval) {
 			x.Status, x.FinishedAt, x.Result = Failed, s.now(), "could not be posted: "+err.Error()

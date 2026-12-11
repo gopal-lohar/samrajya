@@ -38,7 +38,10 @@ changes nothing that runs until a deploy.
    home conversation for the main): *To go ahead, send a message that says
    only: approve R3*.
 2. A trusted person's message in that conversation saying only
-   `approve R3` (or `refuse R3`) decides it. A quote of the request, an edit,
+   `approve R3` (or `refuse R3`) decides it. On a surface with buttons
+   (Telegram) the request carries Approve R3 and Refuse R3 buttons; a press
+   sends that text as a reply from whoever pressed it, so the same rule
+   decides it. A quote of the request, an edit,
    an untrusted or limited author, another conversation or a lapsed request (24 hours)
    decides nothing. One change runs at a time.
 3. mahamantri hands the change to `scripts/samrajya` in a transient systemd

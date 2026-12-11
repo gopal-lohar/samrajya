@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ type fakeAPI struct {
 	calls     []string // "method json"
 	limitOnce bool
 	next      int64
+	editErr   string // editMessageText fails with this 400 description
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +53,12 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.next++
 		ok(map[string]any{"message_id": 500 + f.next})
+	case "editMessageText":
+		if f.editErr != "" {
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": f.editErr})
+			return
+		}
+		ok(true)
 	default:
 		ok(true)
 	}
@@ -291,5 +299,100 @@ func TestFilesGoAsPhotosOrDocumentsWithTheCaption(t *testing.T) {
 		!strings.HasPrefix(api.sends[0], "sendPhoto photo=shot.PNG:png caption=Here it is reply={\"allow_sending_without_reply\":true,\"message_id\":11}") ||
 		!strings.HasPrefix(api.sends[1], "sendDocument document=notes.txt:txt caption= reply=") {
 		t.Errorf("sends %q", api.sends)
+	}
+}
+
+func pressUpdate(update int, from int64, data string) map[string]any {
+	return map[string]any{"update_id": update, "callback_query": map[string]any{
+		"id": "q" + strconv.Itoa(update), "data": data,
+		"from": map[string]any{"id": from, "first_name": "Asha"},
+		"message": map[string]any{
+			"message_id": 501, "date": 1, "text": "Keep the old filter?",
+			"from": map[string]any{"id": 1, "is_bot": true, "first_name": "Bot"},
+			"chat": map[string]any{"id": 7, "type": "private"},
+			"reply_markup": map[string]any{"inline_keyboard": []any{[]any{
+				map[string]any{"text": "Remove it", "callback_data": "o0", "style": "success"},
+				map[string]any{"text": "Keep it", "callback_data": "o1"},
+			}}},
+		},
+	}}
+}
+
+// Buttons go under the message, the default green; a press arrives as a
+// reply to it saying the button's text, is answered, and the message then
+// shows only what was chosen. A stranger's press is answered, not taken.
+func TestButtonsAreSentAndAPressIsAReply(t *testing.T) {
+	api, bot, srv := setup(t)
+	p, err := bot.DeliverButtons(context.Background(), "telegram:7", "11", "Keep the old filter?",
+		[]bridge.Button{{Text: "Remove it", Style: bridge.StyleDefault}, {Text: "Keep it"}, {Text: "PR", URL: "https://example.com/pr/1"}})
+	if err != nil || p.ID != "501" {
+		t.Fatalf("deliver: %+v %v", p, err)
+	}
+	sent := api.called("sendMessage")[0]
+	for _, want := range []string{`"inline_keyboard":[[{"text":"Remove it","callback_data":"o0","style":"success"},{"text":"Keep it","callback_data":"o1"},{"text":"PR","url":"https://example.com/pr/1"}]]`,
+		`"reply_parameters":{"allow_sending_without_reply":true,"message_id":11}`} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("sent %s, lacks %s", sent, want)
+		}
+	}
+
+	api.updates = []map[string]any{pressUpdate(1, 7, "o0"), pressUpdate(2, 7, "o0"), pressUpdate(3, 9, "o1")}
+	if err := bot.pollOnce(context.Background(), srv); err != nil {
+		t.Fatal(err)
+	}
+	pend, _ := srv.Store.Pending(0)
+	if len(pend) != 1 {
+		t.Fatalf("pending %+v", pend)
+	}
+	e := pend[0]
+	if e.ID != "telegram:7:501:press:o0" || e.Kind != "button" || e.InReplyTo != "501" || e.ThreadID != "501" ||
+		e.Body != "(replying to: Keep the old filter?)\nRemove it" || !e.Trusted {
+		t.Errorf("press %+v", e)
+	}
+	answers := api.called("answerCallbackQuery")
+	if len(answers) != 3 || !strings.Contains(answers[0], `"text":"Sent: Remove it"`) || !strings.Contains(answers[2], `"text":""`) {
+		t.Errorf("answers %q", answers)
+	}
+	if marks := api.called("editMessageReplyMarkup"); len(marks) == 0 || !strings.Contains(marks[0], `[[{"text":"✓ Remove it","callback_data":"chosen"}]]`) {
+		t.Errorf("marked %q", marks)
+	}
+	if r := api.called("setMessageReaction"); len(r) != 0 {
+		t.Errorf("reacted to a press: %q", r)
+	}
+	api.updates = []map[string]any{pressUpdate(4, 7, "chosen")}
+	bot.pollOnce(context.Background(), srv)
+	if again, _ := srv.Store.Pending(0); len(again) != 1 {
+		t.Errorf("a press on the chosen mark was taken: %+v", again)
+	}
+	if ups := api.called("getUpdates"); !strings.Contains(ups[0], "callback_query") {
+		t.Errorf("presses not asked for: %s", ups[0])
+	}
+}
+
+// The board is posted silently and pinned once, then edited in place; an
+// unchanged edit is fine, and a board that is gone is posted anew.
+func TestTheBoardIsPinnedThenEdited(t *testing.T) {
+	api, bot, _ := setup(t)
+	ctx := context.Background()
+	id, err := bot.ShowBoard(ctx, "telegram:7", "", "Status")
+	if err != nil || id != "501" {
+		t.Fatalf("post: %q %v", id, err)
+	}
+	if s := api.called("sendMessage"); len(s) != 1 || !strings.Contains(s[0], `"disable_notification":true`) {
+		t.Errorf("sent %q", s)
+	}
+	if p := api.called("pinChatMessage"); len(p) != 1 || !strings.Contains(p[0], `"message_id":501`) {
+		t.Errorf("pinned %q", p)
+	}
+	if id, err := bot.ShowBoard(ctx, "telegram:7", "501", "Status 2"); err != nil || id != "501" || len(api.called("sendMessage")) != 1 {
+		t.Errorf("edit: %q %v", id, err)
+	}
+	api.editErr = "Bad Request: message is not modified"
+	if id, err := bot.ShowBoard(ctx, "telegram:7", "501", "Status 2"); err != nil || id != "501" {
+		t.Errorf("unchanged: %q %v", id, err)
+	}
+	api.editErr = "Bad Request: message to edit not found"
+	if id, err := bot.ShowBoard(ctx, "telegram:7", "501", "Status 3"); err != nil || id != "502" || len(api.called("pinChatMessage")) != 2 {
+		t.Errorf("gone: %q %v", id, err)
 	}
 }

@@ -70,6 +70,16 @@ policy for new ones:
     documents. On Linear, files are uploaded and linked in the comment.
   - Messages waiting `nudgeAfter` (2m) are answered with why, when no
     session can read them (offline, queued, at the usage limit).
+  - A reply can offer a question's answers as buttons, the recommended one
+    green. A press arrives as a reply to that message whose text is the
+    button's, from whoever pressed it, under the same rules as a typed
+    message; the message then shows only the answer chosen. Requests
+    (approve R<n>) come with Approve and Refuse buttons.
+  - When `home:` is a Telegram chat, Samrajya keeps a status board there:
+    one pinned message listing what needs you, what is being worked on,
+    what waits and what got done today, written from the task list (so it
+    stays true while sessions are busy or down) and edited in place
+    whenever that changes.
   - Use a bot of its own for each mahamantri: two programs polling one bot
     steal each other's messages.
   - Telegram keeps undelivered messages for 24 hours. Messages sent while
