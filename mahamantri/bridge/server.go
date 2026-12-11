@@ -553,16 +553,32 @@ func (s *Server) currentStatus() Status {
 		return Status{"⏳", "At my usage limit until " + untilText(until) + " - pings wait until then"}
 	}
 	if rec, err := s.Store.Recovery(); err == nil {
-		for _, t := range rec.Open {
-			if t.Status == Blocked || t.Status == WaitingApproval {
-				if t.Title != "" {
-					return Status{"⚠️", "Blocked on " + truncate(t.Title, 60) + " - needs you"}
+		// A blocked task comes before one waiting for approval: it is the
+		// one that cannot move at all.
+		for _, want := range []string{Blocked, WaitingApproval} {
+			for _, t := range rec.Open {
+				if t.Status == want {
+					return Status{"⚠️", needsYou(t)}
 				}
-				return Status{"⚠️", "Blocked - needs you"}
 			}
 		}
 	}
 	return Status{}
+}
+
+// needsYou says what a task waits on the person for, in the words of its
+// status, with its title cut on one line.
+func needsYou(t Task) string {
+	title := oneLine(t.Title, 60)
+	switch {
+	case t.Status == Blocked && title != "":
+		return "Blocked on " + title + " - needs you"
+	case t.Status == Blocked:
+		return "Blocked - needs you"
+	case title != "":
+		return "Needs you: " + title
+	}
+	return "Needs you"
 }
 
 // Live reports whether a main session is attached and has been heard from.

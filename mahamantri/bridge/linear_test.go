@@ -212,3 +212,23 @@ func TestReplyPostsAsSenapatiAndJournalsIt(t *testing.T) {
 		t.Errorf("uncertain actions = %v", rec.Uncertain)
 	}
 }
+
+func TestStatusNamesWhatTheTaskWaitsOnOnOneLine(t *testing.T) {
+	s, _, c := linearServer(t)
+	c.attach(false)
+	long := "Gift letter: uploaded to Compliance moves to Underwriting; most of the time it should stay where it was uploaded"
+	_, w := c.do("POST", "/v1/tasks", NewTask{Title: long, Issue: "ENG-8"})
+	c.do("POST", "/v1/tasks/"+w["id"].(string), TaskUpdate{Status: WaitingApproval})
+	st := s.currentStatus()
+	if strings.Contains(st.Label, "Blocked") || !strings.HasPrefix(st.Label, "Needs you: Gift letter") {
+		t.Errorf("waiting for approval: %q", st.Label)
+	}
+	if strings.Contains(st.Label, "\n") || strings.Contains(st.Label, "cut;") || !strings.HasSuffix(st.Label, "…") {
+		t.Errorf("title not cut on one line: %q", st.Label)
+	}
+	_, b := c.do("POST", "/v1/tasks", NewTask{Title: "Fix", Issue: "ENG-9"})
+	c.do("POST", "/v1/tasks/"+b["id"].(string), TaskUpdate{Status: Blocked})
+	if st := s.currentStatus(); st.Label != "Blocked on Fix - needs you" {
+		t.Errorf("a blocked task should come first: %q", st.Label)
+	}
+}
