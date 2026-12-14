@@ -6,15 +6,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
-// buttonChat is a chat that can show buttons and keep a board.
+// buttonChat is a chat that can show buttons and unpin an old board.
 type buttonChat struct {
 	*fakeChat
-	bmu     sync.Mutex
-	buttons [][]Button
-	boards  []string // "message|text"
+	bmu      sync.Mutex
+	buttons  [][]Button
+	unpinned []string
 }
 
 func (f *buttonChat) DeliverButtons(ctx context.Context, conv, thread, body string, buttons []Button) (Posted, error) {
@@ -27,14 +26,11 @@ func (f *buttonChat) DeliverButtons(ctx context.Context, conv, thread, body stri
 	return p, err
 }
 
-func (f *buttonChat) ShowBoard(_ context.Context, conv, message, text string) (string, error) {
+func (f *buttonChat) RemoveBoard(_ context.Context, conv, message string) error {
 	f.bmu.Lock()
 	defer f.bmu.Unlock()
-	f.boards = append(f.boards, message+"|"+text)
-	if message == "" {
-		message = "b1"
-	}
-	return message, nil
+	f.unpinned = append(f.unpinned, conv+"|"+message)
+	return nil
 }
 
 func buttonRig(t *testing.T) (*rig, *buttonChat) {
@@ -118,47 +114,27 @@ func TestARequestIsApprovedWithItsButton(t *testing.T) {
 	}
 }
 
-// The board says what needs the person, what runs, what waits and what got
-// done today, and is edited only when that changes.
-func TestTheBoardShowsTasksAndChangesOnlyWhenTheyDo(t *testing.T) {
+// The board an older release pinned is unpinned once, and never posted
+// or edited again.
+func TestTheOldBoardIsUnpinnedOnce(t *testing.T) {
 	r, chat := buttonRig(t)
 	r.s.Home = "chat:1"
 	st := r.s.Store
-	mk := func(title, status string, links ...string) {
-		tk, err := st.CreateTask(NewTask{Title: title, Links: links})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status != Queued {
-			if _, err := st.UpdateTask(tk.ID, TaskUpdate{Status: status, NextAction: "Pick a colour", Result: "ok"}); err != nil {
-				t.Fatal(err)
-			}
-		}
+	st.SetMeta(boardMessageKey, "2304")
+	st.SetMeta(boardTextKey, "Needs you (1)")
+	if _, err := st.CreateTask(NewTask{Title: "Write the guide"}); err != nil {
+		t.Fatal(err)
 	}
-	mk("Fix the login page", Working, "ENG-1", "https://github.com/example/app/pull/7")
-	mk("Choose a theme", Blocked)
-	mk("Write the guide", Queued)
-	mk("Old cleanup", Done)
-	r.s.showBoard(context.Background())
-	if len(chat.boards) != 1 {
-		t.Fatalf("boards %q", chat.boards)
+	r.s.removeBoard(context.Background())
+	r.s.removeBoard(context.Background())
+	if len(chat.unpinned) != 1 || chat.unpinned[0] != "chat:1|2304" {
+		t.Errorf("unpinned %q", chat.unpinned)
 	}
-	b := chat.boards[0]
-	for _, want := range []string{"|Status · ", "Needs you (1)\n• T2 Choose a theme\n   Pick a colour", "Working (1)\n• T1 Fix the login page · https://github.com/example/app/pull/7",
-		"Waiting to start (1)\n• T3 Write the guide", "Done today (1)\n• T4 Old cleanup"} {
-		if !strings.Contains(b, want) {
-			t.Errorf("board lacks %q:\n%s", want, b)
-		}
+	if st.Meta(boardMessageKey) != "" || st.Meta(boardTextKey) != "" {
+		t.Errorf("board keys kept: %q %q", st.Meta(boardMessageKey), st.Meta(boardTextKey))
 	}
-	r.advance(time.Minute)
-	r.s.showBoard(context.Background())
-	if len(chat.boards) != 1 {
-		t.Errorf("unchanged board edited: %q", chat.boards)
-	}
-	mk("New thing", Queued)
-	r.s.showBoard(context.Background())
-	if len(chat.boards) != 2 || !strings.HasPrefix(chat.boards[1], "b1|") || !strings.Contains(chat.boards[1], "Waiting to start (2)") {
-		t.Errorf("changed board %q", chat.boards)
+	if got := chat.got(); len(got) != 0 {
+		t.Errorf("posted %q", got)
 	}
 }
 

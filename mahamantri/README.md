@@ -75,11 +75,8 @@ policy for new ones:
     button's, from whoever pressed it, under the same rules as a typed
     message; the message then shows only the answer chosen. Requests
     (approve R<n>) come with Approve and Refuse buttons.
-  - When `home:` is a Telegram chat, Samrajya keeps a status board there:
-    one pinned message listing what needs you, what is being worked on,
-    what waits and what got done today, written from the task list (so it
-    stays true while sessions are busy or down) and edited in place
-    whenever that changes.
+  - Samrajya keeps no pinned status board. A board an older release pinned
+    in the `home:` chat is unpinned once on start.
   - Use a bot of its own for each mahamantri: two programs polling one bot
     steal each other's messages.
   - Telegram keeps undelivered messages for 24 hours. Messages sent while

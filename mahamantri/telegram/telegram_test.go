@@ -24,7 +24,7 @@ type fakeAPI struct {
 	calls     []string // "method json"
 	limitOnce bool
 	next      int64
-	editErr   string // editMessageText fails with this 400 description
+	unpinErr  int // unpinChatMessage fails with this code
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,9 +53,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.next++
 		ok(map[string]any{"message_id": 500 + f.next})
-	case "editMessageText":
-		if f.editErr != "" {
-			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": f.editErr})
+	case "unpinChatMessage":
+		if f.unpinErr != 0 {
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": f.unpinErr, "description": "Bad Request: message to unpin not found"})
 			return
 		}
 		ok(true)
@@ -369,30 +369,23 @@ func TestButtonsAreSentAndAPressIsAReply(t *testing.T) {
 	}
 }
 
-// The board is posted silently and pinned once, then edited in place; an
-// unchanged edit is fine, and a board that is gone is posted anew.
-func TestTheBoardIsPinnedThenEdited(t *testing.T) {
+// The old board is unpinned; a message no longer there to unpin is done
+// with, and a failure to reach Telegram is reported to try again.
+func TestTheOldBoardIsUnpinned(t *testing.T) {
 	api, bot, _ := setup(t)
 	ctx := context.Background()
-	id, err := bot.ShowBoard(ctx, "telegram:7", "", "Status")
-	if err != nil || id != "501" {
-		t.Fatalf("post: %q %v", id, err)
+	if err := bot.RemoveBoard(ctx, "telegram:7", "501"); err != nil {
+		t.Fatal(err)
 	}
-	if s := api.called("sendMessage"); len(s) != 1 || !strings.Contains(s[0], `"disable_notification":true`) {
-		t.Errorf("sent %q", s)
+	if p := api.called("unpinChatMessage"); len(p) != 1 || !strings.Contains(p[0], `"message_id":501`) || !strings.Contains(p[0], `"chat_id":"7"`) {
+		t.Errorf("unpinned %q", p)
 	}
-	if p := api.called("pinChatMessage"); len(p) != 1 || !strings.Contains(p[0], `"message_id":501`) {
-		t.Errorf("pinned %q", p)
+	api.unpinErr = 400
+	if err := bot.RemoveBoard(ctx, "telegram:7", "501"); err != nil {
+		t.Errorf("gone: %v", err)
 	}
-	if id, err := bot.ShowBoard(ctx, "telegram:7", "501", "Status 2"); err != nil || id != "501" || len(api.called("sendMessage")) != 1 {
-		t.Errorf("edit: %q %v", id, err)
-	}
-	api.editErr = "Bad Request: message is not modified"
-	if id, err := bot.ShowBoard(ctx, "telegram:7", "501", "Status 2"); err != nil || id != "501" {
-		t.Errorf("unchanged: %q %v", id, err)
-	}
-	api.editErr = "Bad Request: message to edit not found"
-	if id, err := bot.ShowBoard(ctx, "telegram:7", "501", "Status 3"); err != nil || id != "502" || len(api.called("pinChatMessage")) != 2 {
-		t.Errorf("gone: %q %v", id, err)
+	api.unpinErr = 502
+	if err := bot.RemoveBoard(ctx, "telegram:7", "501"); err == nil {
+		t.Error("an unreachable Telegram was taken as done")
 	}
 }

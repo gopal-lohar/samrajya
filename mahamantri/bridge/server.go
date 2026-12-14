@@ -624,7 +624,7 @@ func (s *Server) Watch(ctx context.Context, every time.Duration) {
 		set(ctx, s.currentStatus())
 		s.nudge(ctx)
 		s.followApprovals(ctx)
-		s.showBoard(ctx)
+		s.removeBoard(ctx)
 		select {
 		case <-ctx.Done():
 			off, cancel := context.WithTimeout(context.Background(), 5*time.Second)

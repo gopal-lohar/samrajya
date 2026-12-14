@@ -564,37 +564,25 @@ func split(s string, n int) []string {
 	return out
 }
 
-// ShowBoard keeps the status board: it edits message if there is one, or
-// posts the board silently and pins it. A board that can no longer be
-// edited (deleted, say) is posted anew.
-func (b *Bot) ShowBoard(ctx context.Context, conv, message, text string) (string, error) {
+// RemoveBoard unpins the status board message an older release posted
+// and pinned. A message that is no longer there to unpin (deleted, or
+// unpinned by hand) is done with too; anything else is tried again later.
+func (b *Bot) RemoveBoard(ctx context.Context, conv, message string) error {
 	chat, ok := strings.CutPrefix(conv, "telegram:")
 	if !ok || chat == "" {
-		return "", fmt.Errorf("%q is not a Telegram conversation (telegram:<chat id>)", conv)
+		return fmt.Errorf("%q is not a Telegram conversation (telegram:<chat id>)", conv)
 	}
-	text = truncateText(text, maxText-1)
-	noPreview := map[string]any{"is_disabled": true}
-	if id, err := strconv.ParseInt(message, 10, 64); err == nil {
-		err := b.call(ctx, "editMessageText", map[string]any{"chat_id": chat, "message_id": id, "text": text, "link_preview_options": noPreview}, nil)
-		var ae *apiError
-		switch {
-		case err == nil, errors.As(err, &ae) && strings.Contains(ae.Desc, "not modified"):
-			return message, nil
-		case !errors.As(err, &ae) || ae.Code != http.StatusBadRequest:
-			return "", err // try again later, rather than post a second board
-		}
-		b.Logger.Printf("telegram: the board message %s cannot be edited (%v); posting a new one", message, err)
+	id, err := strconv.ParseInt(message, 10, 64)
+	if err != nil {
+		return nil // not a message this bot posted
 	}
-	var sent struct {
-		MessageID int64 `json:"message_id"`
+	err = b.call(ctx, "unpinChatMessage", map[string]any{"chat_id": chat, "message_id": id}, nil)
+	var ae *apiError
+	if errors.As(err, &ae) && ae.Code == http.StatusBadRequest {
+		b.Logger.Printf("telegram: the old board %s was not unpinned (%v); leaving it", message, err)
+		return nil
 	}
-	if err := b.call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": text, "link_preview_options": noPreview, "disable_notification": true}, &sent); err != nil {
-		return "", err
-	}
-	if err := b.call(ctx, "pinChatMessage", map[string]any{"chat_id": chat, "message_id": sent.MessageID, "disable_notification": true}, nil); err != nil {
-		b.Logger.Printf("telegram: could not pin the board: %v", err)
-	}
-	return strconv.FormatInt(sent.MessageID, 10), nil
+	return err
 }
 
 // Received reacts to the message.
