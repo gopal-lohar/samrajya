@@ -561,9 +561,9 @@ func (b *Bot) send(ctx context.Context, conv, thread, body string, markup map[st
 		return bridge.Posted{}, bridge.Posted{}, fmt.Errorf("%q is not a Telegram conversation (telegram:<chat id>)", conv)
 	}
 	var first, last bridge.Posted
-	parts := split(body, maxText)
+	parts := splitMarkdown(body, maxText)
 	for i, part := range parts {
-		params := map[string]any{"chat_id": chat, "text": part, "link_preview_options": map[string]any{"is_disabled": true}}
+		params := map[string]any{"chat_id": chat, "link_preview_options": map[string]any{"is_disabled": true}}
 		if markup != nil && i == len(parts)-1 {
 			params["reply_markup"] = markup
 		}
@@ -575,7 +575,7 @@ func (b *Bot) send(ctx context.Context, conv, thread, body string, markup map[st
 		var sent struct {
 			MessageID int64 `json:"message_id"`
 		}
-		err := b.call(ctx, "sendMessage", params, &sent)
+		err := b.callText(ctx, "sendMessage", params, "text", part, &sent)
 		var ae *apiError
 		if errors.As(err, &ae) && ae.RetryAfter > 0 && ae.RetryAfter <= 30 {
 			select {
@@ -583,7 +583,7 @@ func (b *Bot) send(ctx context.Context, conv, thread, body string, markup map[st
 			case <-ctx.Done():
 				return first, last, ctx.Err()
 			}
-			err = b.call(ctx, "sendMessage", params, &sent)
+			err = b.callText(ctx, "sendMessage", params, "text", part, &sent)
 		}
 		if err != nil {
 			if i > 0 {
@@ -598,6 +598,34 @@ func (b *Bot) send(ctx context.Context, conv, thread, body string, markup map[st
 		}
 	}
 	return first, last, nil
+}
+
+// callText calls a method whose params[key] is md: as Telegram HTML (see
+// format), and if Telegram refuses that, once more as plain text, so a
+// formatting slip never keeps a message from going out.
+func (b *Bot) callText(ctx context.Context, method string, params map[string]any, key, md string, out any) error {
+	params[key], params["parse_mode"] = format(md), "HTML"
+	err := b.call(ctx, method, params, out)
+	if !refused(err) {
+		return err
+	}
+	b.Logger.Printf("telegram %s: formatting refused (%v); sending it as plain text", method, err)
+	params[key] = plain(md)
+	delete(params, "parse_mode")
+	return b.call(ctx, method, params, out)
+}
+
+// refused: Telegram rejected the request itself (a 400), such as HTML it
+// cannot parse, rather than being unreachable or limiting the rate. An
+// edit to the same text is not a refusal.
+func refused(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.Code == http.StatusBadRequest && !notModified(err)
+}
+
+func notModified(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && strings.Contains(ae.Desc, "message is not modified")
 }
 
 // split cuts s into pieces of at most n bytes, at a line break or space
@@ -638,13 +666,12 @@ func (b *Bot) Edit(ctx context.Context, conv, message, body string, links []brid
 	if len(body) > maxText {
 		return fmt.Errorf("an edit holds at most %d bytes; send the rest as a new message", maxText)
 	}
-	params := map[string]any{"chat_id": chat, "message_id": id, "text": body, "link_preview_options": map[string]any{"is_disabled": true}}
+	params := map[string]any{"chat_id": chat, "message_id": id, "link_preview_options": map[string]any{"is_disabled": true}}
 	if len(links) > 0 {
 		params["reply_markup"] = keyboard(links)
 	}
-	err = b.call(ctx, "editMessageText", params, nil)
-	var ae *apiError
-	if errors.As(err, &ae) && strings.Contains(ae.Desc, "message is not modified") {
+	err = b.callText(ctx, "editMessageText", params, "text", body, nil)
+	if notModified(err) {
 		return nil // already says that
 	}
 	return err

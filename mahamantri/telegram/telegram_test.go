@@ -27,6 +27,9 @@ type fakeAPI struct {
 	limitOnce bool
 	next      int64
 	unpinErr  int // unpinChatMessage fails with this code
+	// refuseHTML: text sent with parse_mode is refused, as Telegram refuses
+	// HTML it cannot parse.
+	refuseHTML bool
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +39,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.calls = append(f.calls, method+" "+string(body))
 	ok := func(v any) { json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": v}) }
+	if f.refuseHTML && strings.Contains(string(body), `"parse_mode"`) {
+		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: can't parse entities: unexpected end tag"})
+		return
+	}
 	switch method {
 	case "getUpdates":
 		var p struct{ Offset int64 }
@@ -259,9 +266,10 @@ func TestErrorsNeverCarryTheToken(t *testing.T) {
 
 // uploadAPI records multipart sends.
 type uploadAPI struct {
-	mu    sync.Mutex
-	sends []string // "method field=filename caption=... reply=..."
-	n     int64
+	refuseHTML bool // a caption with parse_mode is refused
+	mu         sync.Mutex
+	sends      []string // "method field=filename caption=... reply=..."
+	n          int64
 }
 
 func (u *uploadAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -283,6 +291,13 @@ func (u *uploadAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fh := r.MultipartForm.File[field]
 		data, _ := io.ReadAll(must(fh[0].Open()))
 		desc += " " + field + "=" + fh[0].Filename + ":" + string(data)
+	}
+	if u.refuseHTML && (r.FormValue("parse_mode") != "" || strings.Contains(r.FormValue("media"), "parse_mode")) {
+		u.mu.Lock()
+		u.sends = append(u.sends, "refused "+method)
+		u.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: can't parse entities"})
+		return
 	}
 	desc += " caption=" + r.FormValue("caption") + " reply=" + r.FormValue("reply_parameters")
 	if m := r.FormValue("media"); m != "" {
@@ -433,7 +448,7 @@ func TestImagesGoAsOneAlbumAndGIFsAsAnimations(t *testing.T) {
 		t.Fatalf("posted %+v %v", p, err)
 	}
 	want := []string{
-		`sendMediaGroup f0=before.png:be f1=after.jpg:af caption= reply={"allow_sending_without_reply":true,"message_id":11} media=[{"caption":"Before and after","media":"attach://f0","type":"photo"},{"media":"attach://f1","type":"photo"}]`,
+		`sendMediaGroup f0=before.png:be f1=after.jpg:af caption= reply={"allow_sending_without_reply":true,"message_id":11} media=[{"caption":"Before and after","media":"attach://f0","parse_mode":"HTML","type":"photo"},{"media":"attach://f1","type":"photo"}]`,
 		`sendAnimation animation=flow.gif:fl caption= reply={"allow_sending_without_reply":true,"message_id":11}`,
 		`sendAnimation animation=steps.mp4:st caption= reply={"allow_sending_without_reply":true,"message_id":11}`,
 		`sendMediaGroup f0=notes.txt:no f1=run.log:ru caption= reply={"allow_sending_without_reply":true,"message_id":11} media=[{"media":"attach://f0","type":"document"},{"media":"attach://f1","type":"document"}]`,

@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 )
 
 // Releases before this one kept a status board: one pinned message in the
@@ -47,8 +48,15 @@ func (s *Server) removeBoard(ctx context.Context) {
 
 func oneLine(s string, max int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > max {
-		return string(r[:max-1]) + "…"
+	r := []rune(s)
+	if len(r) <= max {
+		return s
 	}
-	return s
+	// Cut at the last word boundary that fits, unless that loses more
+	// than half; never leave a dangling separator.
+	cut := max - 1
+	if i := strings.LastIndex(string(r[:cut+1]), " "); i >= 0 && utf8.RuneCountInString(s[:i]) > max/2 {
+		cut = utf8.RuneCountInString(s[:i])
+	}
+	return strings.TrimRight(string(r[:cut]), " ,;:-–—(") + "…"
 }

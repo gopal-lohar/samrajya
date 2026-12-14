@@ -79,7 +79,7 @@ const tools = [
       properties: {
         conversation: str('Where: the event\'s conversation, e.g. linear:<issue uuid or key> or telegram:<chat id>. A worker may omit it.'),
         thread_id: str('Within it: the event\'s thread (a Linear comment thread, the Telegram message to reply to). Omit to start a new one.'),
-        body: str('The message (Markdown on Linear, plain text on Telegram)'),
+        body: str('The message, in Markdown. Linear shows all of it; Telegram shows **bold**, *italic*, `code`, ```code blocks```, [text](url), > quotes and "- " lists (as •), headings as a bold line, tables as plain rows'),
         files: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of files to send with it (screenshots, documents; up to 10, 50 MB each): photos or documents on Telegram, attachments linked in the comment on Linear' },
         react: str('Instead of a message: an emoji to put on the message thread_id names (a Telegram message id, a Linear comment id), e.g. 👍. Telegram takes only its own reaction emoji.'),
         buttons: { type: 'array', items: { type: 'string' }, description: 'For a question with set answers: up to 8 short answers (40 chars each) shown as buttons under the body (Telegram). A press comes back to you as a reply to this message whose text is the button\'s.' },

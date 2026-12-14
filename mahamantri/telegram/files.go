@@ -112,8 +112,25 @@ func (b *Bot) DeliverFiles(ctx context.Context, conv, thread, body string, files
 }
 
 // sendFiles sends one file, or several of one kind as an album, and
-// returns the first message's id. A rate limit is waited out once.
+// returns the first message's id. The caption is formatted (see format);
+// if Telegram refuses that, it is sent again with the caption as plain
+// text.
 func (b *Bot) sendFiles(ctx context.Context, chat, thread, caption string, group []bridge.File) (string, error) {
+	id, err := b.sendFilesAs(ctx, chat, thread, caption, true, group)
+	if caption != "" && refused(err) {
+		b.Logger.Printf("telegram: caption formatting refused (%v); sending it as plain text", err)
+		id, err = b.sendFilesAs(ctx, chat, thread, caption, false, group)
+	}
+	return id, err
+}
+
+// sendFilesAs is sendFiles with the caption as HTML (h) or plain text. A
+// rate limit is waited out once.
+func (b *Bot) sendFilesAs(ctx context.Context, chat, thread, caption string, h bool, group []bridge.File) (string, error) {
+	text := plain(caption)
+	if h {
+		text = format(caption)
+	}
 	fields := map[string]string{"chat_id": chat}
 	if id, err := strconv.ParseInt(thread, 10, 64); err == nil {
 		rp, _ := json.Marshal(map[string]any{"message_id": id, "allow_sending_without_reply": true})
@@ -126,7 +143,10 @@ func (b *Bot) sendFiles(ctx context.Context, chat, thread, caption string, group
 		method = "send" + strings.ToUpper(kind[:1]) + kind[1:]
 		parts = []part{{field: kind, file: group[0]}}
 		if caption != "" {
-			fields["caption"] = caption
+			fields["caption"] = text
+			if h {
+				fields["parse_mode"] = "HTML"
+			}
 		}
 	} else {
 		method = "sendMediaGroup"
@@ -135,7 +155,10 @@ func (b *Bot) sendFiles(ctx context.Context, chat, thread, caption string, group
 			name := "f" + strconv.Itoa(i)
 			m := map[string]string{"type": kind, "media": "attach://" + name}
 			if i == 0 && caption != "" {
-				m["caption"] = caption
+				m["caption"] = text
+				if h {
+					m["parse_mode"] = "HTML"
+				}
 			}
 			media = append(media, m)
 			parts = append(parts, part{field: name, file: f})

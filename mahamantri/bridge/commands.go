@@ -46,38 +46,51 @@ func (s *Server) Command(ctx context.Context, name string, in Inbound) string {
 	return text
 }
 
-// section is a heading with one line per item, or nothing without items.
-func section(b *strings.Builder, heading string, lines []string) {
-	if len(lines) == 0 {
+// The answers are light Markdown, which a chat surface renders (Telegram:
+// bold, • bullets): a bold heading with its count, then one bullet per
+// item, its title bold and one short line under it.
+
+// item is one entry of a section: a title and, if it has one, a short
+// line under it.
+type item struct{ title, detail string }
+
+// section writes heading and its items, or nothing without items.
+func section(b *strings.Builder, heading string, items []item) {
+	if len(items) == 0 {
 		return
 	}
 	if b.Len() > 0 {
 		b.WriteString("\n\n")
 	}
-	fmt.Fprintf(b, "%s (%d)", heading, len(lines))
-	for _, l := range lines {
-		b.WriteString("\n- " + l)
+	fmt.Fprintf(b, "**%s** (%d)", heading, len(items))
+	for _, it := range items {
+		b.WriteString("\n- **" + mdEscape(it.title) + "**")
+		switch {
+		case strings.HasPrefix(it.detail, "https://"): // a link, whole
+			b.WriteString("\n  " + it.detail)
+		case it.detail != "":
+			b.WriteString("\n  " + mdEscape(it.detail))
+		}
 	}
 }
+
+// mdEscape keeps text from reading as Markdown.
+var mdEscape = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "`", "\\`", "~", `\~`, "[", `\[`, "]", `\]`).Replace
 
 // waitsOnPerson: the task cannot move until the person does something.
 func waitsOnPerson(t Task) bool { return t.Status == Blocked || t.Status == WaitingApproval }
 
-func waitingLine(t Task) string {
-	l := oneLine(t.Title, 70)
-	if t.NextAction != "" {
-		l += ": " + oneLine(t.NextAction, 110)
-	}
-	return l
+func taskItem(t Task) item {
+	return item{oneLine(t.Title, 60), oneLine(t.NextAction, 90)}
 }
 
 // approvalLines are the requests still to be answered.
-func (s *Server) approvalLines() ([]string, error) {
+func (s *Server) approvalLines() ([]item, error) {
 	as, err := s.Store.Approvals(false)
-	var out []string
+	var out []item
 	for _, a := range as {
 		if a.Status == Asked {
-			out = append(out, fmt.Sprintf("%s: %s - %s (answer \"approve %s\")", a.ID, describeKind(a), oneLine(a.Reason, 90), a.ID))
+			out = append(out, item{a.ID + ": " + oneLine(describeKind(a), 50), oneLine(a.Reason, 80) + ` - answer "approve ` + a.ID + `"`})
 		}
 	}
 	return out, err
@@ -89,20 +102,20 @@ func (s *Server) statusText() (string, error) {
 		return "", err
 	}
 	day := s.now().Add(-24 * time.Hour)
-	var working, waiting, queued, done []string
+	var working, waiting, queued, done []item
 	paused := 0
 	for _, t := range tasks {
 		switch {
 		case t.Status == Working:
-			working = append(working, oneLine(t.Title, 80))
+			working = append(working, taskItem(t))
 		case waitsOnPerson(t):
-			waiting = append(waiting, waitingLine(t))
+			waiting = append(waiting, taskItem(t))
 		case t.Status == Queued:
-			queued = append(queued, oneLine(t.Title, 80))
+			queued = append(queued, item{title: oneLine(t.Title, 60)})
 		case t.Status == Paused:
 			paused++
 		case t.Status == Done && t.UpdatedAt.After(day):
-			done = append(done, oneLine(t.Title, 80))
+			done = append(done, item{title: oneLine(t.Title, 60)})
 		}
 	}
 	approvals, err := s.approvalLines()
@@ -118,7 +131,7 @@ func (s *Server) statusText() (string, error) {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "Paused: %d", paused)
+		fmt.Fprintf(&b, "**Paused** (%d)", paused)
 	}
 	if b.Len() == 0 {
 		b.WriteString("Nothing running, nothing waiting on you.")
@@ -141,7 +154,7 @@ func (s *Server) waitingText() (string, error) {
 	}
 	for _, t := range tasks {
 		if waitsOnPerson(t) {
-			lines = append(lines, waitingLine(t))
+			lines = append(lines, taskItem(t))
 		}
 	}
 	if len(lines) == 0 {
@@ -161,7 +174,7 @@ func (s *Server) prsText() (string, error) {
 	}
 	since := s.now().Add(-recentDays * 24 * time.Hour)
 	seen := map[string]bool{}
-	var lines []string
+	var lines []item
 	for _, t := range tasks {
 		if !t.Open() && !(t.Status == Done && t.UpdatedAt.After(since)) {
 			continue
@@ -177,7 +190,7 @@ func (s *Server) prsText() (string, error) {
 		for _, u := range prURL.FindAllString(text, -1) {
 			if !seen[u] {
 				seen[u] = true
-				lines = append(lines, fmt.Sprintf("%s (%s)\n  %s", oneLine(t.Title, 70), state, u))
+				lines = append(lines, item{oneLine(t.Title, 60) + " (" + state + ")", u})
 			}
 		}
 	}
@@ -199,7 +212,7 @@ func (s *Server) stopAll() (string, error) {
 		return "", err
 	}
 	stamp := s.now().UnixNano()
-	var stopped []string
+	var stopped []item
 	for _, a := range agents {
 		if a.ID == MainAgent || a.TaskID == "" || !s.AgentLive(a.ID) {
 			continue
@@ -214,11 +227,11 @@ func (s *Server) stopAll() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		stopped = append(stopped, oneLine(t.Title, 70))
+		stopped = append(stopped, item{title: oneLine(t.Title, 60)})
 	}
 	note := "The person sent /stop: stop your own work now."
 	if len(stopped) > 0 {
-		note += " These workers were told to stop, pause their task and report to you: " + strings.Join(stopped, "; ") +
+		note += " These workers were told to stop, pause their task and report to you: " + titles(stopped) +
 			". Once their reports are in, send the person one short message: where each was left."
 	}
 	if err := s.NoticeFor(MainAgent, fmt.Sprintf("stop-%s-%d", MainAgent, stamp), "stop", note); err != nil {
@@ -231,4 +244,12 @@ func (s *Server) stopAll() (string, error) {
 	section(&b, "Stopping", stopped)
 	b.WriteString("\n\nWhere each was left comes next.")
 	return b.String(), nil
+}
+
+func titles(items []item) string {
+	var out []string
+	for _, it := range items {
+		out = append(out, it.title)
+	}
+	return strings.Join(out, "; ")
 }

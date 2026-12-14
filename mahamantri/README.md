@@ -65,6 +65,14 @@ policy for new ones:
   - A chat goes to the main session (`startsWork`, default off), which
     answers or dispatches. The worker reports in the chat, and your replies
     to its messages reach it.
+  - Sessions write light Markdown, and Telegram shows it: **bold**,
+    *italic*, `code`, code blocks, [links](https://example.com), `>`
+    quotes (folded when long), `- ` lists as `•`. Headings show as a bold
+    line, tables as plain rows. It is sent as Telegram HTML (parse_mode
+    HTML) with everything else escaped, in messages, edits and captions;
+    if Telegram refuses the formatting, the message goes again as plain
+    text, so it is never lost to it. The menu commands' answers use it
+    too: a bold title per item and one short line under it.
   - Voice notes, photos and documents arrive as attachments a session can
     fetch. Replies can carry files: several images go as one album, an
     animated GIF or MP4 as an animation that plays in the chat, anything
