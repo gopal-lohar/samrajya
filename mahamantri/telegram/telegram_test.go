@@ -208,6 +208,35 @@ func TestRepliesVoiceAndEditsAreDescribed(t *testing.T) {
 	}
 }
 
+// A reply to a message that is a file says what it replies to too: the
+// caption, which is where a short reply sent with files puts its text, or
+// else what kind of file it was.
+func TestRepliesToFilesCarryWhatTheyReplyTo(t *testing.T) {
+	_, bot, _ := setup(t)
+	cases := []struct {
+		name  string
+		reply *message
+		want  string
+	}{
+		{"a GIF with a caption", &message{MessageID: 501, Caption: "Board PR is up.\nGIFs attached", Animation: &file{FileID: "g"}},
+			"(replying to: Board PR is up. GIFs attached)\nship it"},
+		{"a photo with no caption", &message{MessageID: 502, Photo: []file{{FileID: "p"}}}, "(replying to: a photo)\nship it"},
+		{"a document with no caption", &message{MessageID: 503, Document: &file{FileID: "d", FileName: "plan.pdf"}},
+			"(replying to: a document, plan.pdf)\nship it"},
+	}
+	for _, c := range cases {
+		m := &message{MessageID: 20, From: &user{ID: 7, FirstName: "Asha"}, Text: "ship it", Reply: c.reply}
+		m.Chat.ID, m.Chat.Type = 7, "private"
+		in, ok, why := bot.inbound(m, false)
+		if !ok {
+			t.Fatal(why)
+		}
+		if in.Body != c.want || in.InReplyTo != strconv.FormatInt(c.reply.MessageID, 10) {
+			t.Errorf("reply to %s: body %q, in reply to %q", c.name, in.Body, in.InReplyTo)
+		}
+	}
+}
+
 func TestDeliverRepliesSplitsAndWaitsOutARateLimit(t *testing.T) {
 	api, bot, _ := setup(t)
 	api.limitOnce = true

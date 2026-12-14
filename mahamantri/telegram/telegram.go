@@ -184,16 +184,17 @@ type message struct {
 		FirstName string `json:"first_name"`
 		Username  string `json:"username"`
 	} `json:"chat"`
-	Date     int64    `json:"date"`
-	EditDate int64    `json:"edit_date"`
-	Text     string   `json:"text"`
-	Caption  string   `json:"caption"`
-	Reply    *message `json:"reply_to_message"`
-	Voice    *file    `json:"voice"`
-	Audio    *file    `json:"audio"`
-	Video    *file    `json:"video"`
-	Document *file    `json:"document"`
-	Photo    []file   `json:"photo"`
+	Date      int64    `json:"date"`
+	EditDate  int64    `json:"edit_date"`
+	Text      string   `json:"text"`
+	Caption   string   `json:"caption"`
+	Reply     *message `json:"reply_to_message"`
+	Voice     *file    `json:"voice"`
+	Audio     *file    `json:"audio"`
+	Video     *file    `json:"video"`
+	Animation *file    `json:"animation"`
+	Document  *file    `json:"document"`
+	Photo     []file   `json:"photo"`
 	// ReplyMarkup is the bot's buttons under the message (in a button
 	// press, the pressed message's).
 	ReplyMarkup *struct {
@@ -446,6 +447,35 @@ func truncateText(s string, n int) string {
 	return s[:n] + "…"
 }
 
+// quoted is what a reply quotes of the message it replies to: its text,
+// or for a file its caption (where a short reply sent with files puts its
+// text), or else what kind of file it was.
+func (m *message) quoted() string {
+	if m.Text != "" {
+		return m.Text
+	}
+	if m.Caption != "" {
+		return m.Caption
+	}
+	switch { // an animation also comes as a document: it is checked first
+	case len(m.Photo) > 0:
+		return "a photo"
+	case m.Animation != nil:
+		return "a GIF"
+	case m.Video != nil:
+		return "a video"
+	case m.Voice != nil:
+		return "a voice message"
+	case m.Audio != nil:
+		return "an audio file"
+	case m.Document != nil && m.Document.FileName != "":
+		return "a document, " + m.Document.FileName
+	case m.Document != nil:
+		return "a document"
+	}
+	return ""
+}
+
 // inbound turns a message into an Inbound, or says why it is not taken.
 func (b *Bot) inbound(m *message, edited bool) (bridge.Inbound, bool, string) {
 	switch {
@@ -479,7 +509,7 @@ func (b *Bot) inbound(m *message, edited bool) (bridge.Inbound, bool, string) {
 	}
 	if m.Reply != nil {
 		in.InReplyTo = strconv.FormatInt(m.Reply.MessageID, 10)
-		if q := m.Reply.Text; q != "" {
+		if q := m.Reply.quoted(); q != "" {
 			if len(q) > 300 {
 				q = q[:300] + "..."
 			}
