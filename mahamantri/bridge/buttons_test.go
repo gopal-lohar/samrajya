@@ -161,3 +161,39 @@ func TestTheBoardShowsTasksAndChangesOnlyWhenTheyDo(t *testing.T) {
 		t.Errorf("changed board %q", chat.boards)
 	}
 }
+
+// An answer to a request goes to the agent that asked, even in a chat a
+// worker holds: there it would read as the person's next message.
+func TestAnAnswerToARequestGoesToTheAgentThatAsked(t *testing.T) {
+	r, _ := buttonRig(t)
+	up := &fakeUpdater{}
+	r.s.SelfUpdate = up
+	r.s.Home = "chat:1"
+	r.s.Receive(chatMsg("1", "review the PRs"))
+	r.tick()
+	main := r.attach(MainAgent)
+	_, task := main.do("POST", "/v1/dispatch", map[string]any{"title": "Review", "brief": "do it", "conversation": "chat:1", "threadId": "1",
+		"route": true, "events": []string{"chat:1:1"}})
+	w := task["agent"].(string)
+	r.s.Receive(chatMsg("2", "and the next one"))
+	if o := ownerOf(t, r.s.Store, "chat:1:2"); o != w {
+		t.Fatalf("the chat is not the worker's: %s", o)
+	}
+	if code, out := main.do("POST", "/v1/restart", map[string]any{"kind": "restart", "reason": "pick up the new config"}); code != http.StatusOK {
+		t.Fatalf("ask: %d %v", code, out)
+	}
+	press := chatMsg("p1", "(replying to: Permission needed: restart Samrajya.)\nApprove R1")
+	press.Kind = "button"
+	r.s.Receive(press)
+	if up.count() != 1 {
+		t.Fatalf("not started: %+v", up.started)
+	}
+	if o := ownerOf(t, r.s.Store, "chat:1:p1"); o != MainAgent {
+		t.Errorf("the answer went to %s, not the main that asked", o)
+	}
+	typed := chatMsg("3", "approve R2")
+	r.s.Receive(typed)
+	if o := ownerOf(t, r.s.Store, "chat:1:3"); o != w {
+		t.Errorf("an answer to no request went to %s", o)
+	}
+}

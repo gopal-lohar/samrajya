@@ -394,6 +394,7 @@ func (s *Store) ingestTx(tx *bolt.Tx, e Event) (bool, error) {
 // route picks the agent that owns a new event, in the transaction that
 // stores it, so an event is never stored without an owner and two messages
 // for a new conversation cannot make two tasks:
+//  0. an answer to a request (approve R<n>) goes to the agent that asked;
 //  1. a reply to a message an agent posted goes to that agent's task;
 //  2. a conversation routed to a task goes to that task's agent. A
 //     finished task is reopened (Policy.Reopen: an issue stays one piece of
@@ -408,6 +409,16 @@ func (s *Store) ingestTx(tx *bolt.Tx, e Event) (bool, error) {
 func (s *Store) route(tx *bolt.Tx, e *Event) (string, error) {
 	if e.Conversation == "" || !e.Privileged() {
 		return MainAgent, nil
+	}
+	// An answer to a request (approve R<n>, typed or a button) goes to the
+	// agent that asked, not to whoever holds the conversation.
+	if id, _, ok := answers(e.Body); ok && e.Kind != "edit" {
+		if b := tx.Bucket(bApprovals); b != nil {
+			var a Approval
+			if getJSON(b, id, &a) == nil && a.Conversation == e.Conversation && a.Agent != "" {
+				return a.Agent, nil
+			}
+		}
 	}
 	tasks := tx.Bucket(bTasks)
 	pol := s.policy(SurfaceOf(e.Conversation))

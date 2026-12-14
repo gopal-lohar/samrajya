@@ -125,7 +125,9 @@ apply.
 With `selfUpdate.code` set, sessions may ask (`samrajya_restart`) to deploy a
 commit of Samrajya's codebase, restart Samrajya or replace the main session.
 The request is posted in the conversation, and only a trusted person's
-`approve R<n>` there starts it. mahamantri hands it to `scripts/samrajya` in
+`approve R<n>` there (typed or its button) starts it; that answer goes to
+the session that asked, not to whoever holds the conversation. mahamantri
+hands it to `scripts/samrajya` in
 a transient systemd unit, which builds and tests the release, switches to it,
 restarts, and puts the earlier release back if Samrajya does not come up.
 How it went is posted in the conversation. Sessions are denied the commands

@@ -181,15 +181,9 @@ func (s *Store) updateApproval(id string, from []string, change func(*Approval))
 // the request itself never counts.
 var decisionRE = regexp.MustCompile(`(?im)^\s*(approve|approved|refuse|refused)\s+(R\d+)\s*[.!]?\s*$`)
 
-// decide applies a trusted person's answer in a message, if it holds one:
-// in the conversation the request was asked in, while it can be answered.
-// It returns the request and whether it was approved; ok is false when the
-// message decides nothing.
-func (s *Server) decide(in Inbound) (Approval, bool, bool) {
-	if !in.Privileged() || in.Kind == "edit" {
-		return Approval{}, false, false
-	}
-	body := in.Body
+// answers reads the answer to a request a message holds: the request's id
+// and whether it says approve.
+func answers(body string) (id string, approve, ok bool) {
 	// A reply on Telegram starts with what it quotes.
 	if strings.HasPrefix(body, "(replying to: ") {
 		if i := strings.Index(body, ")\n"); i >= 0 {
@@ -198,10 +192,23 @@ func (s *Server) decide(in Inbound) (Approval, bool, bool) {
 	}
 	m := decisionRE.FindStringSubmatch(body)
 	if m == nil {
+		return "", false, false
+	}
+	return strings.ToUpper(m[2]), strings.HasPrefix(strings.ToLower(m[1]), "approve"), true
+}
+
+// decide applies a trusted person's answer in a message, if it holds one:
+// in the conversation the request was asked in, while it can be answered.
+// It returns the request and whether it was approved; ok is false when the
+// message decides nothing.
+func (s *Server) decide(in Inbound) (Approval, bool, bool) {
+	if !in.Privileged() || in.Kind == "edit" {
 		return Approval{}, false, false
 	}
-	id := strings.ToUpper(m[2])
-	approve := strings.HasPrefix(strings.ToLower(m[1]), "approve")
+	id, approve, ok := answers(in.Body)
+	if !ok {
+		return Approval{}, false, false
+	}
 	a, err := s.Store.Approval(id)
 	if err != nil || a.Conversation != in.Conversation {
 		return Approval{}, false, false
