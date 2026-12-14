@@ -87,7 +87,7 @@ func TestFilesAreUploadedAndLinkedInTheComment(t *testing.T) {
 	os.WriteFile(log, []byte("log"), 0o600)
 	s := &Surface{API: &API{Key: "k", URL: srv.URL}}
 	_, err := s.DeliverFiles(context.Background(), "linear:0b6c1f4e-1111-4a2b-9c3d-123456789abc", "t1", "Done.",
-		[]bridge.File{{Path: shot, Name: "shot.png", Size: 3}, {Path: log, Name: "run.log", Size: 3}})
+		[]bridge.File{{Path: shot, Name: "shot.png", Size: 3}, {Path: log, Name: "run.log", Size: 3}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

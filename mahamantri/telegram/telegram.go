@@ -32,6 +32,8 @@ const maxText = 4096
 type Receiver interface {
 	ReceiveBatch(ins []bridge.Inbound, metaKey, metaValue string) error
 	Meta(key string) string
+	// Command answers one of bridge.Commands, sent by the person.
+	Command(ctx context.Context, name string, in bridge.Inbound) string
 }
 
 // Bot is a Telegram bot as a surface.
@@ -58,6 +60,15 @@ type Bot struct {
 }
 
 func (b *Bot) Name() string { return "telegram" }
+
+// What the bot can do beyond posting text.
+var (
+	_ bridge.FileDeliverer   = (*Bot)(nil)
+	_ bridge.ButtonDeliverer = (*Bot)(nil)
+	_ bridge.Editor          = (*Bot)(nil)
+	_ bridge.Typer           = (*Bot)(nil)
+	_ bridge.Reactor         = (*Bot)(nil)
+)
 
 const offsetKey = "telegram.offset"
 
@@ -220,6 +231,7 @@ func (b *Bot) Run(ctx context.Context, r Receiver) {
 	if err := b.call(ctx, "deleteWebhook", map[string]any{"drop_pending_updates": false}, nil); err != nil {
 		b.Logger.Printf("telegram: deleteWebhook: %v", err)
 	}
+	b.setCommands(ctx)
 	backoff := time.Second
 	for ctx.Err() == nil {
 		err := b.pollOnce(ctx, r)
@@ -261,6 +273,7 @@ func (b *Bot) pollOnce(ctx context.Context, r Receiver) error {
 	}
 	var ins []bridge.Inbound
 	var presses []press
+	var commands []command
 	next := offset
 	for _, u := range ups {
 		next = max(next, u.UpdateID+1)
@@ -286,6 +299,12 @@ func (b *Bot) pollOnce(ctx context.Context, r Receiver) error {
 			b.Logger.Printf("telegram: update %d not taken - %s", u.UpdateID, why)
 			continue
 		}
+		// A menu command from the person is answered by Samrajya itself,
+		// at once; nobody's session sees it.
+		if name := commandName(m.Text); name != "" && !edited && in.Privileged() {
+			commands = append(commands, command{name, in})
+			continue
+		}
 		ins = append(ins, in)
 	}
 	// The messages and the new offset are stored together: after a crash
@@ -299,7 +318,47 @@ func (b *Bot) pollOnce(ctx context.Context, r Receiver) error {
 	for _, p := range presses {
 		b.answerPress(ctx, p)
 	}
+	for _, c := range commands {
+		b.Logger.Printf("telegram: answering /%s", c.name)
+		if _, err := b.Deliver(ctx, c.in.Conversation, c.in.Ref, r.Command(ctx, c.name, c.in)); err != nil {
+			b.Logger.Printf("telegram: answering /%s: %v", c.name, err)
+		}
+	}
 	return nil
+}
+
+// command is a menu command the person sent.
+type command struct {
+	name string
+	in   bridge.Inbound
+}
+
+// commandName is the menu command text is (/status, or /status@thebot in
+// a group), or "" if it is not one of bridge.Commands.
+func commandName(text string) string {
+	name, ok := strings.CutPrefix(strings.TrimSpace(text), "/")
+	if !ok {
+		return ""
+	}
+	name, _, _ = strings.Cut(name, "@")
+	name = strings.ToLower(name)
+	for _, c := range bridge.Commands {
+		if c.Name == name {
+			return name
+		}
+	}
+	return ""
+}
+
+// setCommands puts bridge.Commands in Telegram's menu.
+func (b *Bot) setCommands(ctx context.Context) {
+	var list []map[string]string
+	for _, c := range bridge.Commands {
+		list = append(list, map[string]string{"command": c.Name, "description": c.Description})
+	}
+	if err := b.call(ctx, "setMyCommands", map[string]any{"commands": list}, nil); err != nil {
+		b.Logger.Printf("telegram: setMyCommands: %v", err)
+	}
 }
 
 // A button the person has pressed: its message shows this instead of the
@@ -562,6 +621,43 @@ func split(s string, n int) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// Edit replaces the text of a message the bot sent, and its link buttons
+// (none given: the buttons it had go). Telegram keeps no history of the
+// old text.
+func (b *Bot) Edit(ctx context.Context, conv, message, body string, links []bridge.Button) error {
+	chat, ok := strings.CutPrefix(conv, "telegram:")
+	if !ok || chat == "" {
+		return fmt.Errorf("%q is not a Telegram conversation (telegram:<chat id>)", conv)
+	}
+	id, err := strconv.ParseInt(message, 10, 64)
+	if err != nil {
+		return fmt.Errorf("%q is not a Telegram message id", message)
+	}
+	if len(body) > maxText {
+		return fmt.Errorf("an edit holds at most %d bytes; send the rest as a new message", maxText)
+	}
+	params := map[string]any{"chat_id": chat, "message_id": id, "text": body, "link_preview_options": map[string]any{"is_disabled": true}}
+	if len(links) > 0 {
+		params["reply_markup"] = keyboard(links)
+	}
+	err = b.call(ctx, "editMessageText", params, nil)
+	var ae *apiError
+	if errors.As(err, &ae) && strings.Contains(ae.Desc, "message is not modified") {
+		return nil // already says that
+	}
+	return err
+}
+
+// Typing shows "typing…" in the chat for about five seconds, or until the
+// bot's next message.
+func (b *Bot) Typing(ctx context.Context, conv string) error {
+	chat, ok := strings.CutPrefix(conv, "telegram:")
+	if !ok || chat == "" {
+		return fmt.Errorf("%q is not a Telegram conversation (telegram:<chat id>)", conv)
+	}
+	return b.call(ctx, "sendChatAction", map[string]any{"chat_id": chat, "action": "typing"}, nil)
 }
 
 // RemoveBoard unpins the status board message an older release posted

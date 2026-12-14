@@ -70,8 +70,8 @@ func (a *API) Upload(ctx context.Context, f bridge.File) (string, error) {
 }
 
 // DeliverFiles uploads the files to Linear and posts the comment with them
-// linked: images shown, other files as links.
-func (s *Surface) DeliverFiles(ctx context.Context, conv, thread, body string, files []bridge.File) (bridge.Posted, error) {
+// linked: images shown, other files as links, then the reply's links.
+func (s *Surface) DeliverFiles(ctx context.Context, conv, thread, body string, files []bridge.File, links []bridge.Button) (bridge.Posted, error) {
 	api, err := s.api()
 	if err != nil {
 		return bridge.Posted{}, err
@@ -93,5 +93,10 @@ func (s *Surface) DeliverFiles(ctx context.Context, conv, thread, body string, f
 			fmt.Fprintf(&b, "[%s](%s)", name, asset)
 		}
 	}
+	for _, l := range links {
+		fmt.Fprintf(&b, "\n\n[%s](%s)", strings.NewReplacer("[", "(", "]", ")").Replace(l.Text), l.URL)
+	}
 	return s.Deliver(ctx, conv, thread, b.String())
 }
+
+var _ bridge.FileDeliverer = (*Surface)(nil)

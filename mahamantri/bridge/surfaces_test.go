@@ -320,7 +320,7 @@ func TestOpenTasksAreLinkedToTheirIssuesOnUpgrade(t *testing.T) {
 	_ = task
 }
 
-func (f *fakeChat) DeliverFiles(ctx context.Context, conv, thread, body string, files []File) (Posted, error) {
+func (f *fakeChat) DeliverFiles(ctx context.Context, conv, thread, body string, files []File, links []Button) (Posted, error) {
 	names := []string{}
 	for _, fl := range files {
 		names = append(names, fl.Name)

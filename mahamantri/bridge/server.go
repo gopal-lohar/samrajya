@@ -65,6 +65,7 @@ type Server struct {
 	mu      sync.Mutex
 	atts    map[string]*attachment // by agent id
 	waiters map[string]*waiter     // each agent's open /v1/wait, by agent id
+	typing  map[string]*typing     // typing shown, by conversation
 	// lastWaiter is when each agent's last waiter ended.
 	lastWaiter map[string]time.Time
 	seq        uint64        // attachments made, for their ids
@@ -100,6 +101,9 @@ func (s *Server) init() {
 	}
 	if s.now == nil {
 		s.now = time.Now
+	}
+	if s.typing == nil {
+		s.typing = map[string]*typing{}
 	}
 	if s.Brain != nil && s.brainMux == nil {
 		s.brainMux = http.NewServeMux()
@@ -393,10 +397,17 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 		// where the surface can; Default is the recommended one.
 		Buttons []string `json:"buttons"`
 		Default string   `json:"default"`
+		// Links go under the message as buttons that open them (a result
+		// to check: Open PR), at most maxLinks.
+		Links []Link `json:"links"`
+		// Edit replaces the text of this earlier message of the caller's
+		// (its id) instead of posting a new one.
+		Edit string `json:"edit"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
+	body.Edit = strings.TrimSpace(body.Edit)
 	body.React = strings.TrimSpace(body.React)
 	switch {
 	case body.React != "" && (strings.TrimSpace(body.Body) != "" || len(body.Files) > 0):
@@ -408,6 +419,19 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 	}
 	if len(body.Buttons) > 0 && (body.React != "" || len(body.Files) > 0 || strings.TrimSpace(body.Body) == "") {
 		writeErr(w, http.StatusBadRequest, "buttons go under a text body, without files or react")
+		return
+	}
+	if len(body.Links) > 0 && (body.React != "" || len(body.Buttons) > 0 || strings.TrimSpace(body.Body) == "") {
+		writeErr(w, http.StatusBadRequest, "links go under a body, without buttons or react")
+		return
+	}
+	if body.Edit != "" && (body.React != "" || len(body.Files) > 0 || len(body.Buttons) > 0 || strings.TrimSpace(body.Body) == "") {
+		writeErr(w, http.StatusBadRequest, "edit replaces a message's text: give the new body (and links), without files, buttons or react")
+		return
+	}
+	links, err := linkButtons(body.Links)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if body.Default != "" && len(body.Buttons) == 0 {
@@ -443,6 +467,10 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 		s.react(w, r, agent, sf, conv, task, body.TaskID, body.ThreadID, body.React)
 		return
 	}
+	if body.Edit != "" {
+		s.edit(w, r, agent, sf, conv, task, body.TaskID, body.Edit, body.Body, links)
+		return
+	}
 	fd, canFiles := sf.(FileDeliverer)
 	if len(files) > 0 && !canFiles {
 		writeErr(w, http.StatusBadRequest, sf.Name()+" cannot send files")
@@ -470,6 +498,9 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 	for _, b := range buttons {
 		intent += " [button " + b.Text + "]"
 	}
+	for _, l := range links {
+		intent += " [link " + l.Text + "]"
+	}
 	a, err := s.Store.IntendAs(agent, Action{TaskID: body.TaskID, Kind: sf.Name() + "_reply", Target: target, Intent: intent})
 	if err != nil {
 		reply(w, nil, err)
@@ -479,16 +510,21 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 	if len(files) > 0 {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
-		posted, err = fd.DeliverFiles(ctx, conv, body.ThreadID, body.Body, files)
-	} else if len(buttons) > 0 {
+		posted, err = fd.DeliverFiles(ctx, conv, body.ThreadID, body.Body, files, links)
+	} else if len(buttons) > 0 || len(links) > 0 && canButtons {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		posted, err = bd.DeliverButtons(ctx, conv, body.ThreadID, body.Body, buttons)
+		posted, err = bd.DeliverButtons(ctx, conv, body.ThreadID, body.Body, append(buttons, links...))
 	} else {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		posted, err = sf.Deliver(ctx, conv, body.ThreadID, body.Body)
+		text := body.Body
+		if len(links) > 0 {
+			text = strings.TrimRight(text, "\n") + "\n\n" + linksText(links)
+		}
+		posted, err = sf.Deliver(ctx, conv, body.ThreadID, text)
 	}
+	s.stopTyping(conv)
 	if err != nil {
 		// It may or may not have been posted (a timeout, say): leave the
 		// action unresolved, to be checked before posting again.
@@ -525,6 +561,7 @@ func (s *Server) react(w http.ResponseWriter, r *http.Request, agent string, sf 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	s.stopTyping(conv)
 	if err := rc.React(ctx, conv, message, emoji); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error() + " - check the conversation before reacting again", "actionId": a.ID})
 		return
@@ -535,6 +572,40 @@ func (s *Server) react(w http.ResponseWriter, r *http.Request, agent string, sf 
 		s.Logger.Printf("bridge: reacted to %s but could not record it: %v", message, err)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reacted": emoji, "conversation": conv, "threadId": message, "actionId": a.ID})
+}
+
+// edit replaces the text of a message the caller posted earlier, journaled
+// like a reply (kind <surface>_edit): a correction instead of a second
+// message.
+func (s *Server) edit(w http.ResponseWriter, r *http.Request, agent string, sf Surface, conv string, task Task, taskID, message, text string, links []Button) {
+	ed, ok := sf.(Editor)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, sf.Name()+" cannot edit messages: post a correction")
+		return
+	}
+	if err := s.Store.MayEdit(agent, conv, message); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	if taskID == "" {
+		taskID = task.ID
+	}
+	a, err := s.Store.IntendAs(agent, Action{TaskID: taskID, Kind: sf.Name() + "_edit", Target: conv + " thread " + message, Intent: truncate(text, 200)})
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	s.stopTyping(conv)
+	if err := ed.Edit(ctx, conv, message, text, links); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error() + " - check the conversation before editing again", "actionId": a.ID})
+		return
+	}
+	if _, err := s.Store.Resolve(a.ID, Happened, message, "", "", ""); err != nil {
+		s.Logger.Printf("bridge: edited %s but could not record it: %v", message, err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"edited": message, "conversation": conv, "threadId": message, "actionId": a.ID})
 }
 
 // Status is the assistant's state as surfaces that can show one show it
@@ -836,6 +907,15 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request, agent string) {
 	}
 	if decode(w, r, &body) {
 		t, err := s.Store.AcceptAs(agent, body.Events, body.TaskID, body.NewTask, body.NextAction)
+		if err == nil && agent == MainAgent && (body.TaskID != "" || body.NewTask != nil) {
+			// The main took the message into work that spans time, not
+			// an answer in the chat: no typing for it.
+			for _, id := range body.Events {
+				if e, err := s.Store.Event(id); err == nil {
+					s.stopTyping(e.Conversation)
+				}
+			}
+		}
 		reply(w, t, err)
 	}
 }

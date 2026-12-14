@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -264,18 +266,40 @@ type uploadAPI struct {
 
 func (u *uploadAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-	r.ParseMultipartForm(1 << 20)
 	desc := method
-	for field, fh := range r.MultipartForm.File {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		body, _ := io.ReadAll(r.Body)
+		u.mu.Lock()
+		u.sends = append(u.sends, method+" "+string(body))
+		u.n++
+		n := u.n
+		u.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": 700 + n}})
+		return
+	}
+	r.ParseMultipartForm(1 << 20)
+	fields := slices.Sorted(maps.Keys(r.MultipartForm.File))
+	for _, field := range fields {
+		fh := r.MultipartForm.File[field]
 		data, _ := io.ReadAll(must(fh[0].Open()))
 		desc += " " + field + "=" + fh[0].Filename + ":" + string(data)
 	}
 	desc += " caption=" + r.FormValue("caption") + " reply=" + r.FormValue("reply_parameters")
+	if m := r.FormValue("media"); m != "" {
+		desc += " media=" + m
+	}
+	if m := r.FormValue("reply_markup"); m != "" {
+		desc += " markup=" + m
+	}
 	u.mu.Lock()
 	u.sends = append(u.sends, desc)
 	u.n++
 	n := u.n
 	u.mu.Unlock()
+	if method == "sendMediaGroup" {
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": []map[string]any{{"message_id": 700 + n}, {"message_id": 800 + n}}})
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": 700 + n}})
 }
 
@@ -291,7 +315,7 @@ func TestFilesGoAsPhotosOrDocumentsWithTheCaption(t *testing.T) {
 	os.WriteFile(shot, []byte("png"), 0o600)
 	os.WriteFile(notes, []byte("txt"), 0o600)
 	files := []bridge.File{{Path: shot, Name: "shot.PNG", Size: 3}, {Path: notes, Name: "notes.txt", Size: 3}}
-	p, err := bot.DeliverFiles(context.Background(), "telegram:7", "11", "Here it is", files)
+	p, err := bot.DeliverFiles(context.Background(), "telegram:7", "11", "Here it is", files, nil)
 	if err != nil || p.ID != "701" {
 		t.Fatalf("posted %+v %v", p, err)
 	}
@@ -387,5 +411,96 @@ func TestTheOldBoardIsUnpinned(t *testing.T) {
 	api.unpinErr = 502
 	if err := bot.RemoveBoard(ctx, "telegram:7", "501"); err == nil {
 		t.Error("an unreachable Telegram was taken as done")
+	}
+}
+
+// Several images go as one album, an animated GIF or MP4 as an animation,
+// several documents as one album; the caption rides on the first send.
+func TestImagesGoAsOneAlbumAndGIFsAsAnimations(t *testing.T) {
+	api := &uploadAPI{}
+	ts := httptest.NewServer(api)
+	defer ts.Close()
+	bot := &Bot{Token: "T", URL: ts.URL, Logger: log.New(io.Discard, "", 0)}
+	dir := t.TempDir()
+	var files []bridge.File
+	for _, name := range []string{"before.png", "flow.gif", "after.jpg", "notes.txt", "run.log", "steps.mp4"} {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(name[:2]), 0o600)
+		files = append(files, bridge.File{Path: p, Name: name, Size: 2})
+	}
+	p, err := bot.DeliverFiles(context.Background(), "telegram:7", "11", "Before and after", files, nil)
+	if err != nil || p.ID != "701" {
+		t.Fatalf("posted %+v %v", p, err)
+	}
+	want := []string{
+		`sendMediaGroup f0=before.png:be f1=after.jpg:af caption= reply={"allow_sending_without_reply":true,"message_id":11} media=[{"caption":"Before and after","media":"attach://f0","type":"photo"},{"media":"attach://f1","type":"photo"}]`,
+		`sendAnimation animation=flow.gif:fl caption= reply={"allow_sending_without_reply":true,"message_id":11}`,
+		`sendAnimation animation=steps.mp4:st caption= reply={"allow_sending_without_reply":true,"message_id":11}`,
+		`sendMediaGroup f0=notes.txt:no f1=run.log:ru caption= reply={"allow_sending_without_reply":true,"message_id":11} media=[{"media":"attach://f0","type":"document"},{"media":"attach://f1","type":"document"}]`,
+	}
+	if !slices.Equal(api.sends, want) {
+		t.Errorf("sends\n%s\nwant\n%s", strings.Join(api.sends, "\n"), strings.Join(want, "\n"))
+	}
+
+	// With link buttons the text goes first, carrying them; the files follow
+	// without a caption.
+	api.sends = nil
+	bot.DeliverFiles(context.Background(), "telegram:7", "11", "Ready to test", files[:1], []bridge.Button{{Text: "Open PR", URL: "https://example.com/pull/1"}})
+	if len(api.sends) != 2 || !strings.Contains(api.sends[0], `"inline_keyboard":[[{"text":"Open PR","url":"https://example.com/pull/1"}]]`) ||
+		!strings.HasPrefix(api.sends[1], "sendPhoto photo=before.png:be caption= ") {
+		t.Errorf("sends with links %q", api.sends)
+	}
+}
+
+// A message is corrected in place; typing is shown on request.
+func TestEditAndTyping(t *testing.T) {
+	api, bot, _ := setup(t)
+	ctx := context.Background()
+	if err := bot.Edit(ctx, "telegram:7", "501", "Fixed: 4 fields", []bridge.Button{{Text: "Open PR", URL: "https://example.com/pull/1"}}); err != nil {
+		t.Fatal(err)
+	}
+	e := api.called("editMessageText")
+	if len(e) != 1 || !strings.Contains(e[0], `"message_id":501`) || !strings.Contains(e[0], `"text":"Fixed: 4 fields"`) ||
+		!strings.Contains(e[0], `"url":"https://example.com/pull/1"`) {
+		t.Errorf("edits %q", e)
+	}
+	if bot.Edit(ctx, "telegram:7", "501", strings.Repeat("x", maxText+1), nil) == nil || bot.Edit(ctx, "telegram:7", "abc", "x", nil) == nil {
+		t.Error("an edit too long, or of no message id, was sent")
+	}
+	if err := bot.Typing(ctx, "telegram:7"); err != nil {
+		t.Fatal(err)
+	}
+	if ty := api.called("sendChatAction"); len(ty) != 1 || ty[0] != `{"action":"typing","chat_id":"7"}` {
+		t.Errorf("typing %q", ty)
+	}
+}
+
+// The menu lists the commands; the person's /status is answered at once
+// and never stored for a session, a stranger's or another /word is a
+// message like any other.
+func TestMenuCommandsAreAnsweredAtOnce(t *testing.T) {
+	api, bot, srv := setup(t)
+	bot.LimitedUsers = map[int64]bool{8: true}
+	bot.setCommands(context.Background())
+	if c := api.called("setMyCommands"); len(c) != 1 || !strings.Contains(c[0], `{"command":"status","description":`) || !strings.Contains(c[0], `"command":"stop"`) {
+		t.Errorf("menu %q", c)
+	}
+	api.updates = []map[string]any{
+		msg(1, 7, 7, "private", "/status"),
+		msg(2, -100, 7, "group", "/waiting@samrajya_bot"),
+		msg(3, 8, 8, "private", "/status"),
+		msg(4, 7, 7, "private", "/start"),
+	}
+	if err := bot.pollOnce(context.Background(), srv); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := srv.Store.Pending(0)
+	if len(p) != 2 || p[0].ID != "telegram:8:13" || p[1].ID != "telegram:7:14" {
+		t.Errorf("pending %+v", p)
+	}
+	sent := api.called("sendMessage")
+	if len(sent) != 2 || !strings.Contains(sent[0], `"message_id":11`) || !strings.Contains(sent[0], "Nothing running") ||
+		!strings.Contains(sent[1], `"chat_id":"-100"`) || !strings.Contains(sent[1], "Nothing is waiting on you.") {
+		t.Errorf("answers %q", sent)
 	}
 }

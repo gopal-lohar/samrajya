@@ -60,6 +60,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		}
 		failure = truncate(failure, 300)
 	}
+	if body.State == "end" {
+		s.stopTypingFor(agent)
+	}
 	var before Agent
 	a, err := s.Store.UpdateAgent(agent, func(a *Agent) error {
 		before = *a

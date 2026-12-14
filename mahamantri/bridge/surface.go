@@ -216,9 +216,16 @@ type File struct {
 }
 
 // FileDeliverer is a surface that can send files with a reply (a photo or
-// document in a chat, an attachment on an issue).
+// document in a chat, an attachment on an issue), and links with them (as
+// buttons, or in the text).
 type FileDeliverer interface {
-	DeliverFiles(ctx context.Context, conv, thread, body string, files []File) (Posted, error)
+	DeliverFiles(ctx context.Context, conv, thread, body string, files []File, links []Button) (Posted, error)
+}
+
+// Editor is a surface that can replace the text of a message Samrajya
+// posted (a chat message), and the link buttons under it.
+type Editor interface {
+	Edit(ctx context.Context, conv, message, body string, links []Button) error
 }
 
 // Button is an option under a message. A press answers the message: it
@@ -279,6 +286,45 @@ func choiceButtons(options []string, def string) ([]Button, error) {
 		return nil, fmt.Errorf("default %q is not one of the buttons", def)
 	}
 	return out, nil
+}
+
+// Link is a link shown as a button under a reply (Open PR).
+type Link struct {
+	Text string `json:"text"`
+	URL  string `json:"url"`
+}
+
+// maxLinks is how many link buttons a reply may carry: they are for a
+// result to open and check, not for every link mentioned.
+const maxLinks = 2
+
+// linkButtons checks a reply's links and turns them into buttons.
+func linkButtons(links []Link) ([]Button, error) {
+	if len(links) > maxLinks {
+		return nil, fmt.Errorf("at most %d links: only what the person should open to check the result", maxLinks)
+	}
+	var out []Button
+	for _, l := range links {
+		t, u := strings.TrimSpace(l.Text), strings.TrimSpace(l.URL)
+		switch {
+		case t == "" || len([]rune(t)) > maxButtonText:
+			return nil, fmt.Errorf("a link needs text of 1-%d characters, e.g. Open PR", maxButtonText)
+		case !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://"):
+			return nil, fmt.Errorf("link %q: give an http(s) URL", t)
+		}
+		out = append(out, Button{Text: t, URL: u})
+	}
+	return out, nil
+}
+
+// linksText is links written out, for a surface that cannot show them as
+// buttons.
+func linksText(links []Button) string {
+	var lines []string
+	for _, l := range links {
+		lines = append(lines, l.Text+": "+l.URL)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Reactor is a surface that can put an emoji reaction on a message (a chat

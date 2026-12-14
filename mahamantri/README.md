@@ -66,8 +66,10 @@ policy for new ones:
     answers or dispatches. The worker reports in the chat, and your replies
     to its messages reach it.
   - Voice notes, photos and documents arrive as attachments a session can
-    fetch. Replies can carry files: images go as photos, anything else as
-    documents. On Linear, files are uploaded and linked in the comment.
+    fetch. Replies can carry files: several images go as one album, an
+    animated GIF or MP4 as an animation that plays in the chat, anything
+    else as documents. On Linear, files are uploaded and linked in the
+    comment.
   - Messages waiting `nudgeAfter` (2m) are answered with why, when no
     session can read them (offline, queued, at the usage limit).
   - A reply can offer a question's answers as buttons, the recommended one
@@ -75,6 +77,20 @@ policy for new ones:
     button's, from whoever pressed it, under the same rules as a typed
     message; the message then shows only the answer chosen. Requests
     (approve R<n>) come with Approve and Refuse buttons.
+  - A reply can carry up to 2 link buttons (Open PR), meant for a final
+    result to test or review; a surface without buttons gets them written
+    out. A reply can instead `edit` an earlier message of the same session
+    (editMessageText), to correct it rather than send a second one.
+  - "typing…" shows while a session answers a message in the chat: from
+    when the message is handed to the session until the reply, an edit or
+    a reaction is posted there. It stops when the main takes the message
+    into a task, when the session's turn ends, and after 2 minutes, so it
+    never runs during long work.
+  - The bot's menu has /status, /waiting, /prs and /stop, answered at once
+    by Samrajya from its task list, whatever the sessions are doing; only
+    the trusted person's count. /stop tells every worker in the middle of
+    a task to stop, pause its task and report where it left it, and the
+    main to send one message on where each was left.
   - Samrajya keeps no pinned status board. A board an older release pinned
     in the `home:` chat is unpinned once on start.
   - Use a bot of its own for each mahamantri: two programs polling one bot

@@ -1009,6 +1009,37 @@ func (s *Store) ResolveAs(caller, id, status, ref, note, threadID, issue string)
 	return a, err
 }
 
+// MayEdit checks that message, in conv, is one Samrajya posted as a reply
+// for caller: the main may edit any, a worker only its own task's.
+func (s *Store) MayEdit(caller, conv, message string) error {
+	found := false
+	err := s.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(bActions).ForEach(func(_, v []byte) error {
+			var a Action
+			if err := json.Unmarshal(v, &a); err != nil {
+				return err
+			}
+			if found || a.Status != Happened || a.Ref != message || !strings.HasSuffix(a.Kind, "_reply") ||
+				(a.Target != conv && !strings.HasPrefix(a.Target, conv+" thread ")) {
+				return nil
+			}
+			owner := MainAgent
+			if a.TaskID != "" {
+				var t Task
+				if err := getJSON(tx.Bucket(bTasks), a.TaskID, &t); err == nil {
+					owner = t.Owner()
+				}
+			}
+			found = caller == MainAgent || owner == caller
+			return nil
+		})
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("%w: message %s in %s is not a reply of yours; only your own messages can be edited", ErrForbidden, message, conv)
+	}
+	return err
+}
+
 // Recovery returns pending events, open tasks and actions never resolved.
 func (s *Store) Recovery() (Recovery, error) {
 	var r Recovery
@@ -1054,7 +1085,7 @@ func (s *Store) Said(t Task, limit int) ([]Action, error) {
 			if err := json.Unmarshal(v, &a); err != nil {
 				return err
 			}
-			said := strings.HasSuffix(a.Kind, "_reply") || strings.HasSuffix(a.Kind, "_reaction")
+			said := strings.HasSuffix(a.Kind, "_reply") || strings.HasSuffix(a.Kind, "_edit") || strings.HasSuffix(a.Kind, "_reaction")
 			if said && a.Status != Failed && (a.TaskID == t.ID || threads[a.Target]) {
 				out = append(out, a)
 			}

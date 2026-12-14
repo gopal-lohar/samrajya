@@ -171,6 +171,7 @@ func (s *Server) handOver(agent, secret string, midTurn bool) (string, int, erro
 	if err := s.Store.MarkHanded(ids, s.now()); err != nil {
 		return "", 0, err
 	}
+	s.startTyping(agent, pending)
 	var parts []string
 	for _, e := range pending {
 		parts = append(parts, RenderForAgent(e))

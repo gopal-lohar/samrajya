@@ -73,7 +73,7 @@ const tools = [
   },
   {
     name: 'samrajya_reply',
-    description: 'Post in a conversation as Samrajya, journaled, with files if you like: a Linear issue (a comment, in a thread), a Telegram chat (a message, replying to one). The way to answer anyone on a surface. Give body, files or both, a question\'s answers as buttons - or react alone, to put an emoji reaction on the message thread_id names (a plain acknowledgement: "good", "ok", "thanks"). A worker may reply only in its task\'s conversations, and by default in the first of them.',
+    description: 'Post in a conversation as Samrajya, journaled, with files if you like: a Linear issue (a comment, in a thread), a Telegram chat (a message, replying to one). The way to answer anyone on a surface. Give body, files or both, a question\'s answers as buttons - or react alone, to put an emoji reaction on the message thread_id names (a plain acknowledgement: "good", "ok", "thanks"), or edit to correct a message you sent instead of sending a second one. A worker may reply only in its task\'s conversations, and by default in the first of them.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -84,6 +84,13 @@ const tools = [
         react: str('Instead of a message: an emoji to put on the message thread_id names (a Telegram message id, a Linear comment id), e.g. 👍. Telegram takes only its own reaction emoji.'),
         buttons: { type: 'array', items: { type: 'string' }, description: 'For a question with set answers: up to 8 short answers (40 chars each) shown as buttons under the body (Telegram). A press comes back to you as a reply to this message whose text is the button\'s.' },
         default: str('The recommended answer: one of buttons, shown green'),
+        links: {
+          type: 'array',
+          maxItems: 2,
+          items: { type: 'object', properties: { text: str('Button text, e.g. Open PR'), url: str('http(s) URL') }, required: ['text', 'url'], additionalProperties: false },
+          description: 'Only on a final result the person should test or review: up to 2 buttons that open it (the PR, the issue). Never on status or progress messages.',
+        },
+        edit: str('Instead of a new message: the id of a message you sent earlier in this conversation, whose text body replaces (a correction). Its link buttons are replaced by links.'),
         task_id: str('Task it is for'),
       },
       additionalProperties: false,
@@ -324,7 +331,7 @@ export function createChannel(opts: ChannelOptions) {
       case 'samrajya_tasks':
         return a.task_id ? bridge.request('GET', `/v1/tasks/${encodeURIComponent(a.task_id)}`) : bridge.request('GET', `/v1/tasks${a.all ? '?all=1' : ''}`);
       case 'samrajya_reply':
-        return bridge.request('POST', '/v1/reply', { conversation: a.conversation, threadId: a.thread_id, body: a.body, files: a.files, react: a.react, buttons: a.buttons, default: a.default, taskId: a.task_id });
+        return bridge.request('POST', '/v1/reply', { conversation: a.conversation, threadId: a.thread_id, body: a.body, files: a.files, react: a.react, buttons: a.buttons, default: a.default, links: a.links, edit: a.edit, taskId: a.task_id });
       case 'samrajya_action_intent':
         return bridge.request('POST', '/v1/actions', { taskId: a.task_id, kind: a.kind, target: a.target, intent: a.intent });
       case 'samrajya_action_result':
