@@ -177,6 +177,36 @@ type file struct {
 	Duration int    `json:"duration"`
 }
 
+// sticker is a sticker a message is: an image, a Lottie animation
+// (is_animated, .tgs) or a video (is_video, .webm), with the emoji it
+// stands for.
+type sticker struct {
+	FileID     string `json:"file_id"`
+	Emoji      string `json:"emoji"`
+	SetName    string `json:"set_name"`
+	IsAnimated bool   `json:"is_animated"`
+	IsVideo    bool   `json:"is_video"`
+}
+
+// said is how a sticker reads in a message: its emoji, or that it is one.
+func (s *sticker) said() string {
+	if s.Emoji == "" {
+		return "a sticker"
+	}
+	return "a sticker, " + s.Emoji
+}
+
+// fileName is the sticker's file name, by its format.
+func (s *sticker) fileName() string {
+	switch {
+	case s.IsAnimated:
+		return "sticker.tgs"
+	case s.IsVideo:
+		return "sticker.webm"
+	}
+	return "sticker.webp"
+}
+
 type message struct {
 	MessageID int64 `json:"message_id"`
 	From      *user `json:"from"`
@@ -198,6 +228,7 @@ type message struct {
 	Animation *file    `json:"animation"`
 	Document  *file    `json:"document"`
 	Photo     []file   `json:"photo"`
+	Sticker   *sticker `json:"sticker"`
 	// ReplyMarkup is the bot's buttons under the message (in a button
 	// press, the pressed message's).
 	ReplyMarkup *struct {
@@ -482,6 +513,8 @@ func (m *message) quoted(conv string, posted func(conv, ref string) string) stri
 		return "a document, " + m.Document.FileName
 	case m.Document != nil:
 		return "a document"
+	case m.Sticker != nil:
+		return m.Sticker.said()
 	}
 	return ""
 }
@@ -513,6 +546,12 @@ func (b *Bot) inbound(m *message, edited bool, posted func(conv, ref string) str
 	if body == "" {
 		body = m.Caption
 	}
+	if body == "" && m.Sticker != nil {
+		body = "(sticker: " + m.Sticker.Emoji + ")"
+		if m.Sticker.Emoji == "" {
+			body = "(a sticker)"
+		}
+	}
 	if edited {
 		in.ID += ":edit:" + strconv.FormatInt(m.EditDate, 10)
 		in.Kind = "edit"
@@ -539,8 +578,11 @@ func (b *Bot) inbound(m *message, edited bool, posted func(conv, ref string) str
 	if len(m.Photo) > 0 {
 		add("photo", &m.Photo[len(m.Photo)-1]) // the largest size
 	}
+	if st := m.Sticker; st != nil && st.FileID != "" {
+		in.Attachments = append(in.Attachments, bridge.Attachment{Kind: "sticker", Ref: st.FileID, Name: st.fileName()})
+	}
 	if body == "" && len(in.Attachments) == 0 {
-		return bridge.Inbound{}, false, "nothing in it Samrajya reads (a sticker, a poll...)"
+		return bridge.Inbound{}, false, "nothing in it Samrajya reads (a poll, a location...)"
 	}
 	in.Body = body
 	return in, true, ""

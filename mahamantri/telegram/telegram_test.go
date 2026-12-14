@@ -267,6 +267,36 @@ func TestARepliesToACaptionlessFileQuotesWhatSamrajyaPosted(t *testing.T) {
 	}
 }
 
+// A sticker arrives as its emoji, with the sticker as a file to fetch, and
+// a reply to one says which sticker it answers.
+func TestStickersAreTakenAndQuoted(t *testing.T) {
+	api, bot, srv := setup(t)
+	stick := msg(1, 7, 7, "private", "")
+	m := stick["message"].(map[string]any)
+	m["sticker"] = map[string]any{"file_id": "st1", "emoji": "👍", "set_name": "Cats", "is_video": true}
+	m["reply_to_message"] = map[string]any{"message_id": 5, "date": 1, "chat": map[string]any{"id": 7, "type": "private"}, "text": "Deployed."}
+	toSticker := msg(2, 7, 7, "private", "this one")
+	toSticker["message"].(map[string]any)["reply_to_message"] = map[string]any{"message_id": 11, "date": 1,
+		"chat": map[string]any{"id": 7, "type": "private"}, "sticker": map[string]any{"file_id": "st1", "emoji": "👍"}}
+	api.updates = []map[string]any{stick, toSticker}
+	if err := bot.pollOnce(context.Background(), srv); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := srv.Store.Pending(0)
+	if len(p) != 2 {
+		t.Fatalf("pending %+v", p)
+	}
+	if want := "(replying to: Deployed.)\n(sticker: 👍)"; p[0].Body != want {
+		t.Errorf("sticker: %q, want %q", p[0].Body, want)
+	}
+	if a := p[0].Attachments; len(a) != 1 || a[0] != (bridge.Attachment{Kind: "sticker", Ref: "st1", Name: "sticker.webm"}) {
+		t.Errorf("sticker attachments %+v", a)
+	}
+	if want := "(replying to: a sticker, 👍)\nthis one"; p[1].Body != want {
+		t.Errorf("reply to a sticker: %q, want %q", p[1].Body, want)
+	}
+}
+
 func TestDeliverRepliesSplitsAndWaitsOutARateLimit(t *testing.T) {
 	api, bot, _ := setup(t)
 	api.limitOnce = true

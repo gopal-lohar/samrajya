@@ -86,7 +86,7 @@ type Inbound struct {
 
 // Attachment is a file a message carried.
 type Attachment struct {
-	Kind    string `json:"kind"` // voice, audio, photo, video, document
+	Kind    string `json:"kind"` // voice, audio, photo, video, document, sticker
 	Ref     string `json:"ref"`  // the surface's id for the file
 	Name    string `json:"name,omitempty"`
 	Seconds int    `json:"seconds,omitempty"`
