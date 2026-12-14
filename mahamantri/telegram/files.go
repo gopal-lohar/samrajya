@@ -52,7 +52,7 @@ func kindOf(f bridge.File) string {
 // Images come first, then animations, then documents. A short body goes as
 // the first file's caption; a longer one, or one with link buttons (which
 // an album cannot carry), is sent first as a message. It returns the first
-// message sent.
+// message sent, with the others in More.
 func (b *Bot) DeliverFiles(ctx context.Context, conv, thread, body string, files []bridge.File, links []bridge.Button) (bridge.Posted, error) {
 	chat, ok := strings.CutPrefix(conv, "telegram:")
 	if !ok || chat == "" {
@@ -95,7 +95,7 @@ func (b *Bot) DeliverFiles(ctx context.Context, conv, thread, body string, files
 	}
 	sent := 0
 	for _, group := range sends {
-		id, err := b.sendFiles(ctx, chat, thread, caption, group)
+		ids, err := b.sendFiles(ctx, chat, thread, caption, group)
 		if err != nil {
 			if first.ID != "" || sent > 0 {
 				return first, fmt.Errorf("sent part of the reply, then %s: %w", group[0].Name, err)
@@ -105,17 +105,19 @@ func (b *Bot) DeliverFiles(ctx context.Context, conv, thread, body string, files
 		caption = ""
 		sent++
 		if first.ID == "" {
-			first = bridge.Posted{ID: id, Thread: id}
+			first = bridge.Posted{ID: ids[0], Thread: ids[0]}
+			ids = ids[1:]
 		}
+		first.More = append(first.More, ids...)
 	}
 	return first, nil
 }
 
 // sendFiles sends one file, or several of one kind as an album, and
-// returns the first message's id. The caption is formatted (see format);
+// returns the ids of the messages sent (one per file). The caption is formatted (see format);
 // if Telegram refuses that, it is sent again with the caption as plain
 // text.
-func (b *Bot) sendFiles(ctx context.Context, chat, thread, caption string, group []bridge.File) (string, error) {
+func (b *Bot) sendFiles(ctx context.Context, chat, thread, caption string, group []bridge.File) ([]string, error) {
 	id, err := b.sendFilesAs(ctx, chat, thread, caption, true, group)
 	if caption != "" && refused(err) {
 		b.Logger.Printf("telegram: caption formatting refused (%v); sending it as plain text", err)
@@ -126,7 +128,7 @@ func (b *Bot) sendFiles(ctx context.Context, chat, thread, caption string, group
 
 // sendFilesAs is sendFiles with the caption as HTML (h) or plain text. A
 // rate limit is waited out once.
-func (b *Bot) sendFilesAs(ctx context.Context, chat, thread, caption string, h bool, group []bridge.File) (string, error) {
+func (b *Bot) sendFilesAs(ctx context.Context, chat, thread, caption string, h bool, group []bridge.File) ([]string, error) {
 	text := plain(caption)
 	if h {
 		text = format(caption)
@@ -182,20 +184,24 @@ func (b *Bot) sendFilesAs(ctx context.Context, chat, thread, caption string, h b
 		select {
 		case <-time.After(time.Duration(ae.RetryAfter) * time.Second):
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		err = b.upload(ctx, method, fields, parts, out)
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if method == "sendMediaGroup" {
-		if len(album) == 0 {
-			return "", fmt.Errorf("telegram %s: no messages sent", method)
-		}
-		one.MessageID = album[0].MessageID
+	if method != "sendMediaGroup" {
+		return []string{strconv.FormatInt(one.MessageID, 10)}, nil
 	}
-	return strconv.FormatInt(one.MessageID, 10), nil
+	if len(album) == 0 {
+		return nil, fmt.Errorf("telegram %s: no messages sent", method)
+	}
+	ids := make([]string, len(album))
+	for i, m := range album {
+		ids[i] = strconv.FormatInt(m.MessageID, 10)
+	}
+	return ids, nil
 }
 
 // part is one file of a multipart upload, under its form field.

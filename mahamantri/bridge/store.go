@@ -42,6 +42,11 @@ var (
 	// bPosted maps a message an agent posted (<conversation>/<ref>) to its
 	// task, so a reply to it goes to that task.
 	bPosted = []byte("posted")
+	// bPostedText maps a message an agent posted (<conversation>/<ref>) to
+	// the text of the reply it was part of, so a reply to it says what it
+	// answers even when the surface does not (a file sent without a
+	// caption).
+	bPostedText = []byte("posted_text")
 )
 
 // Task states. A task is open until done or cancelled.
@@ -280,7 +285,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bMeta, bEvents, bTasks, bThreads, bActions, bAgents, bConvs, bPosted} {
+		for _, b := range [][]byte{bMeta, bEvents, bTasks, bThreads, bActions, bAgents, bConvs, bPosted, bPostedText} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -1007,6 +1012,48 @@ func (s *Store) ResolveAs(caller, id, status, ref, note, threadID, issue string)
 		return putJSON(b, a.ID, a)
 	})
 	return a, err
+}
+
+// maxPostedText is how much of a reply's text is kept for each message.
+const maxPostedText = 1000
+
+// RecordPosted records the messages one reply posted in conv (ids, the
+// first one included): each one's text, and, for a reply on a task, that a
+// reply to any of them goes to the task (Resolve records only the first).
+// A reply sent as several messages (an album, files one by one, a long text
+// split) is then one reply whichever part the person answers.
+func (s *Store) RecordPosted(conv, taskID, text string, ids []string) error {
+	text = truncate(strings.TrimSpace(text), maxPostedText)
+	return s.db.Update(func(tx *bolt.Tx) error {
+		for _, id := range ids {
+			if id == "" {
+				continue
+			}
+			key := []byte(conv + "/" + id)
+			if text != "" {
+				if err := tx.Bucket(bPostedText).Put(key, []byte(text)); err != nil {
+					return err
+				}
+			}
+			if taskID != "" {
+				if err := tx.Bucket(bPosted).Put(key, []byte(taskID)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// PostedText is the text of the reply message ref in conv was part of, or
+// "" if Samrajya did not post it (or it had none).
+func (s *Store) PostedText(conv, ref string) string {
+	var text string
+	s.db.View(func(tx *bolt.Tx) error {
+		text = string(tx.Bucket(bPostedText).Get([]byte(conv + "/" + ref)))
+		return nil
+	})
+	return text
 }
 
 // MayEdit checks that message, in conv, is one Samrajya posted as a reply

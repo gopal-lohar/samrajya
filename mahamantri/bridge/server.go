@@ -534,6 +534,9 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, agent string) {
 	if _, err := s.Store.Resolve(a.ID, Happened, posted.ID, "", posted.Thread, conv); err != nil {
 		s.Logger.Printf("bridge: posted %s but could not record it: %v", posted.ID, err)
 	}
+	if err := s.Store.RecordPosted(conv, body.TaskID, body.Body, append([]string{posted.ID}, posted.More...)); err != nil {
+		s.Logger.Printf("bridge: posted %s but could not record its messages: %v", posted.ID, err)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": posted.ID, "conversation": conv, "threadId": posted.Thread, "url": posted.URL, "actionId": a.ID})
 }
 
@@ -604,6 +607,9 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request, agent string, sf S
 	}
 	if _, err := s.Store.Resolve(a.ID, Happened, message, "", "", ""); err != nil {
 		s.Logger.Printf("bridge: edited %s but could not record it: %v", message, err)
+	}
+	if err := s.Store.RecordPosted(conv, "", text, []string{message}); err != nil {
+		s.Logger.Printf("bridge: edited %s but could not record its text: %v", message, err)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"edited": message, "conversation": conv, "threadId": message, "actionId": a.ID})
 }

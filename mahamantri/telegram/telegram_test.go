@@ -189,7 +189,7 @@ func TestRepliesVoiceAndEditsAreDescribed(t *testing.T) {
 	m := &message{MessageID: 20, From: &user{ID: 7, FirstName: "Asha"}, Caption: "listen",
 		Voice: &file{FileID: "f-voice", Duration: 12}, Reply: &message{MessageID: 501, Text: "On it: drafting"}}
 	m.Chat.ID, m.Chat.Type = 7, "private"
-	in, ok, why := bot.inbound(m, false)
+	in, ok, why := bot.inbound(m, false, nil)
 	if !ok {
 		t.Fatal(why)
 	}
@@ -198,12 +198,12 @@ func TestRepliesVoiceAndEditsAreDescribed(t *testing.T) {
 		t.Errorf("inbound %+v", in)
 	}
 	m.EditDate = 99
-	ed, _, _ := bot.inbound(m, true)
+	ed, _, _ := bot.inbound(m, true, nil)
 	if ed.ID != "telegram:7:20:edit:99" || ed.Kind != "edit" {
 		t.Errorf("edit %+v", ed)
 	}
 	m.Voice, m.Caption, m.Reply = nil, "", nil
-	if _, ok, _ := bot.inbound(m, false); ok {
+	if _, ok, _ := bot.inbound(m, false, nil); ok {
 		t.Error("an empty message was taken")
 	}
 }
@@ -227,13 +227,43 @@ func TestRepliesToFilesCarryWhatTheyReplyTo(t *testing.T) {
 	for _, c := range cases {
 		m := &message{MessageID: 20, From: &user{ID: 7, FirstName: "Asha"}, Text: "ship it", Reply: c.reply}
 		m.Chat.ID, m.Chat.Type = 7, "private"
-		in, ok, why := bot.inbound(m, false)
+		in, ok, why := bot.inbound(m, false, nil)
 		if !ok {
 			t.Fatal(why)
 		}
 		if in.Body != c.want || in.InReplyTo != strconv.FormatInt(c.reply.MessageID, 10) {
 			t.Errorf("reply to %s: body %q, in reply to %q", c.name, in.Body, in.InReplyTo)
 		}
+	}
+}
+
+// A reply to a file Samrajya sent without a caption (an album's second
+// file, the second of two GIFs) says the text of the reply it was part of;
+// a file Samrajya did not send, what kind of file it was.
+func TestARepliesToACaptionlessFileQuotesWhatSamrajyaPosted(t *testing.T) {
+	api, bot, srv := setup(t)
+	if err := srv.Store.RecordPosted("telegram:7", "", "Board is up.\nGIFs attached", []string{"501", "502"}); err != nil {
+		t.Fatal(err)
+	}
+	replyTo := func(update, to int) map[string]any {
+		u := msg(update, 7, 7, "private", "ship it")
+		u["message"].(map[string]any)["reply_to_message"] = map[string]any{"message_id": to, "date": 1,
+			"chat": map[string]any{"id": 7, "type": "private"}, "animation": map[string]any{"file_id": "g"}}
+		return u
+	}
+	api.updates = []map[string]any{replyTo(1, 502), replyTo(2, 900)}
+	if err := bot.pollOnce(context.Background(), srv); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := srv.Store.Pending(0)
+	if len(p) != 2 {
+		t.Fatalf("pending %+v", p)
+	}
+	if want := "(replying to: Board is up. GIFs attached)\nship it"; p[0].Body != want {
+		t.Errorf("reply to our GIF: %q, want %q", p[0].Body, want)
+	}
+	if want := "(replying to: a GIF)\nship it"; p[1].Body != want {
+		t.Errorf("reply to another GIF: %q, want %q", p[1].Body, want)
 	}
 }
 
@@ -473,7 +503,7 @@ func TestImagesGoAsOneAlbumAndGIFsAsAnimations(t *testing.T) {
 		files = append(files, bridge.File{Path: p, Name: name, Size: 2})
 	}
 	p, err := bot.DeliverFiles(context.Background(), "telegram:7", "11", "Before and after", files, nil)
-	if err != nil || p.ID != "701" {
+	if err != nil || p.ID != "701" || !slices.Equal(p.More, []string{"801", "702", "703", "704", "804"}) {
 		t.Fatalf("posted %+v %v", p, err)
 	}
 	want := []string{

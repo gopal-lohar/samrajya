@@ -325,7 +325,60 @@ func (f *fakeChat) DeliverFiles(ctx context.Context, conv, thread, body string, 
 	for _, fl := range files {
 		names = append(names, fl.Name)
 	}
-	return f.Deliver(ctx, conv, thread, body+" +"+strings.Join(names, ","))
+	p, err := f.Deliver(ctx, conv, thread, body+" +"+strings.Join(names, ","))
+	for i := 1; err == nil && i < len(files); i++ { // a message per file, as Telegram sends an album
+		p.More = append(p.More, fmt.Sprintf("%s.%d", p.ID, i))
+	}
+	return p, err
+}
+
+// A reply sent as several messages (files, one message each) is one reply:
+// a reply to any of them goes to the task, and Samrajya remembers its text
+// for each, for a surface that does not say what a file message was.
+func TestAReplyToAnyMessageOfAWorkersFilesGoesToItsTask(t *testing.T) {
+	r, _ := richRig(t) // a chat that edits messages
+	r.s.Receive(chatMsg("1", "show me the board"))
+	r.tick()
+	main := r.attach(MainAgent)
+	code, task := main.do("POST", "/v1/dispatch", map[string]any{"title": "Board", "brief": "show it", "conversation": "chat:1", "threadId": "1",
+		"events": []string{"chat:1:1"}})
+	if code != http.StatusOK {
+		t.Fatalf("dispatch: %d %v", code, task)
+	}
+	w := task["agent"].(string)
+	r.tick()
+	wc := r.attach(w)
+	dir := t.TempDir()
+	var files []string
+	for _, name := range []string{"one.gif", "two.gif"} {
+		files = append(files, filepath.Join(dir, name))
+		os.WriteFile(files[len(files)-1], []byte("gif"), 0o600)
+	}
+	code, posted := wc.do("POST", "/v1/reply", map[string]any{"conversation": "chat:1", "threadId": "1", "body": "Board is up.\nGIFs attached", "files": files})
+	if code != http.StatusOK {
+		t.Fatalf("reply: %d %v", code, posted)
+	}
+	second := posted["id"].(string) + ".1"
+	reply := chatMsg("2", "ship it")
+	reply.InReplyTo = second
+	r.s.Receive(reply)
+	if o := ownerOf(t, r.s.Store, "chat:1:2"); o != w {
+		t.Errorf("a reply to the second file went to %s, want %s", o, w)
+	}
+	if got := r.s.PostedText("chat:1", second); got != "Board is up.\nGIFs attached" {
+		t.Errorf("text of the second file's message: %q", got)
+	}
+	if got := r.s.PostedText("chat:1", "2"); got != "" {
+		t.Errorf("text of the person's own message: %q", got)
+	}
+
+	// An edit changes the text remembered.
+	if code, out := wc.do("POST", "/v1/reply", map[string]any{"conversation": "chat:1", "edit": posted["id"], "body": "Board is live."}); code != http.StatusOK {
+		t.Fatalf("edit: %d %v", code, out)
+	}
+	if got := r.s.PostedText("chat:1", posted["id"].(string)); got != "Board is live." {
+		t.Errorf("text after the edit: %q", got)
+	}
 }
 
 // A reply can carry files, on a surface that takes them; bad paths are

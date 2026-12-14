@@ -43,6 +43,9 @@ type Posted struct {
 	ID     string `json:"id"`
 	Thread string `json:"thread,omitempty"`
 	URL    string `json:"url,omitempty"`
+	// More are the other messages the reply was sent as, after the first
+	// (an album's other files, a long text's other parts).
+	More []string `json:"more,omitempty"`
 }
 
 // Inbound is a message a surface adapter receives.
@@ -189,6 +192,10 @@ func (s *Server) ReceiveBatch(ins []Inbound, metaKey, metaValue string) error {
 
 // Meta reads a stored value (a surface's read position).
 func (s *Server) Meta(key string) string { return s.Store.Meta(key) }
+
+// PostedText is the text of the reply Samrajya posted message ref in conv
+// as part of, or "" (see Store.RecordPosted).
+func (s *Server) PostedText(conv, ref string) string { return s.Store.PostedText(conv, ref) }
 
 func (s *Server) markReceived(in Inbound) {
 	sf, err := s.surface(in.Conversation)

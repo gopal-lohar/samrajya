@@ -62,7 +62,10 @@ Linear issue, a Telegram message, the terminal, or nothing at all. It has:
   of their messages. A worker dispatched from the person's Telegram chat
   reports there, but the chat keeps going to the main. A reply to a message
   the worker posted still reaches the worker: what an agent posts is indexed
-  (`posted` bucket) and a surface's reply-to is routed by it.
+  (`posted` bucket, every message of a reply sent as several, such as an
+  album) and a surface's reply-to is routed by it. The reply's text is kept
+  for each message too (`posted_text`), so a reply to a file sent without a
+  caption still says what it answers.
 - `links`: free-form references (an issue identifier, a PR URL) for people
   and agents to follow.
 

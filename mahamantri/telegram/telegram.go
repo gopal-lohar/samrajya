@@ -32,6 +32,9 @@ const maxText = 4096
 type Receiver interface {
 	ReceiveBatch(ins []bridge.Inbound, metaKey, metaValue string) error
 	Meta(key string) string
+	// PostedText is the text of the reply Samrajya posted a message as part
+	// of, or "".
+	PostedText(conv, ref string) string
 	// Command answers one of bridge.Commands, sent by the person.
 	Command(ctx context.Context, name string, in bridge.Inbound) string
 }
@@ -295,7 +298,7 @@ func (b *Bot) pollOnce(ctx context.Context, r Receiver) error {
 		if m == nil {
 			continue
 		}
-		in, ok, why := b.inbound(m, edited)
+		in, ok, why := b.inbound(m, edited, r.PostedText)
 		if !ok {
 			b.Logger.Printf("telegram: update %d not taken - %s", u.UpdateID, why)
 			continue
@@ -401,7 +404,7 @@ func (b *Bot) press(q *callbackQuery) press {
 	// The pressed message as the reply it is; the presser as its author.
 	asked := *m
 	typed := &message{MessageID: m.MessageID, From: &q.From, Chat: m.Chat, Date: m.Date, Text: p.label, Reply: &asked}
-	in, ok, why := b.inbound(typed, false)
+	in, ok, why := b.inbound(typed, false, nil)
 	if !ok {
 		p.why = why
 		return p
@@ -447,15 +450,22 @@ func truncateText(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// quoted is what a reply quotes of the message it replies to: its text,
-// or for a file its caption (where a short reply sent with files puts its
-// text), or else what kind of file it was.
-func (m *message) quoted() string {
+// quoted is what a reply quotes of the message it replies to, in conv:
+// its text, or for a file its caption (where a short reply sent with files
+// puts its text), or else the text of the reply Samrajya posted it as part
+// of (an album's other files carry no caption), or else what kind of file
+// it was. posted may be nil.
+func (m *message) quoted(conv string, posted func(conv, ref string) string) string {
 	if m.Text != "" {
 		return m.Text
 	}
 	if m.Caption != "" {
 		return m.Caption
+	}
+	if posted != nil {
+		if t := posted(conv, strconv.FormatInt(m.MessageID, 10)); t != "" {
+			return t
+		}
 	}
 	switch { // an animation also comes as a document: it is checked first
 	case len(m.Photo) > 0:
@@ -477,7 +487,8 @@ func (m *message) quoted() string {
 }
 
 // inbound turns a message into an Inbound, or says why it is not taken.
-func (b *Bot) inbound(m *message, edited bool) (bridge.Inbound, bool, string) {
+// posted looks up what Samrajya posted (Receiver.PostedText); it may be nil.
+func (b *Bot) inbound(m *message, edited bool, posted func(conv, ref string) string) (bridge.Inbound, bool, string) {
 	switch {
 	case m.From == nil || m.From.IsBot:
 		return bridge.Inbound{}, false, "not from a person"
@@ -509,7 +520,7 @@ func (b *Bot) inbound(m *message, edited bool) (bridge.Inbound, bool, string) {
 	}
 	if m.Reply != nil {
 		in.InReplyTo = strconv.FormatInt(m.Reply.MessageID, 10)
-		if q := m.Reply.quoted(); q != "" {
+		if q := m.Reply.quoted(in.Conversation, posted); q != "" {
 			if len(q) > 300 {
 				q = q[:300] + "..."
 			}
@@ -625,6 +636,8 @@ func (b *Bot) send(ctx context.Context, conv, thread, body string, markup map[st
 		last = bridge.Posted{ID: id, Thread: id}
 		if i == 0 {
 			first = last
+		} else {
+			first.More = append(first.More, id)
 		}
 	}
 	return first, last, nil
