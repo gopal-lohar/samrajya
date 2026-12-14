@@ -26,6 +26,9 @@ import (
 // Each event is handed over once (Agent.DeliveredSeq); it stays pending
 // until the session accepts it, and a session that has no waiter while
 // events wait for it is relaunched by the supervisor with them in its brief.
+// One that was handed over and not accepted within resendAfter is handed
+// over again (Store.Resend), and the main is told: a hand-over can be lost
+// on the way (a hook's output went to a subagent, or the hook timed out).
 
 // maxWaitPoll bounds one /v1/wait request; the waiter asks again.
 const maxWaitPoll = 5 * time.Minute
@@ -161,6 +164,13 @@ func (s *Server) handOver(agent, secret string, midTurn bool) (string, int, erro
 	if err != nil {
 		return "", 0, err
 	}
+	ids := make([]string, len(pending))
+	for i, e := range pending {
+		ids[i] = e.ID
+	}
+	if err := s.Store.MarkHanded(ids, s.now()); err != nil {
+		return "", 0, err
+	}
 	var parts []string
 	for _, e := range pending {
 		parts = append(parts, RenderForAgent(e))
@@ -174,6 +184,9 @@ var errHanded = fmt.Errorf("already handed over")
 // what it is, and how to accept and answer it.
 func RenderForAgent(e Event) string {
 	text := RenderEvent(e)
+	if e.Resent > 0 {
+		text = "(Sent again: you were handed this earlier and have not accepted it.)\n" + text
+	}
 	if e.Source == "samrajya" {
 		return text + fmt.Sprintf("\nAcknowledge it with samrajya_accept (event_id %s); it needs no task.", e.ID)
 	}

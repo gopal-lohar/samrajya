@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -203,5 +204,92 @@ func TestATurnThatFailsEndsTheTurnAndIsRetried(t *testing.T) {
 	turn(b.Secret, map[string]any{"state": "end"})
 	if a := mustAgent(t, r, MainAgent); a.TurnError != "" {
 		t.Errorf("turnError after a good turn: %q", a.TurnError)
+	}
+}
+
+// A message handed to a busy worker and never accepted (its hand-over went
+// to a subagent the worker started, which kept it to itself) is handed to
+// the worker again, marked so, and the main is told once. One accepted is
+// left alone.
+func TestAMessageHandedOverButNotAcceptedIsHandedOverAgain(t *testing.T) {
+	r, _ := chatRig(t)
+	r.s.Receive(chatMsg("1", "please review the PRs"))
+	r.tick()
+	main := r.attach(MainAgent)
+	code, task := main.do("POST", "/v1/dispatch", map[string]any{"title": "Review", "brief": "review them", "conversation": "chat:1", "threadId": "1",
+		"events": []string{"chat:1:1"}})
+	if code != http.StatusOK {
+		t.Fatalf("dispatch: %d %v", code, task)
+	}
+	w := task["agent"].(string)
+	r.tick()
+	wc := r.attach(w)
+	_, posted := wc.do("POST", "/v1/reply", map[string]any{"conversation": "chat:1", "threadId": "1", "body": "Summary: three PRs."})
+	worker := mustAgent(t, r, w)
+	briefed, _ := r.s.Store.PendingFor(w, 0)
+	for _, e := range briefed {
+		wc.do("POST", "/v1/accept", map[string]any{"events": []string{e.ID}})
+	}
+	wc.do("POST", "/v1/turn", map[string]any{"agent": w, "secret": worker.Secret, "state": "start"})
+	now := func() map[string]any {
+		_, out := wc.do("POST", "/v1/wait", map[string]any{"agent": w, "secret": worker.Secret, "now": true})
+		return out
+	}
+	for i, body := range []string{"fix the major issues too", "and rebase them"} {
+		m := chatMsg(fmt.Sprint(2+i), body)
+		m.InReplyTo = posted["id"].(string)
+		r.s.Receive(m)
+	}
+	if out := now(); out["events"] != float64(2) {
+		t.Fatalf("handed %v", out)
+	}
+	// The worker accepts the second; the first never reached it.
+	if code, out := wc.do("POST", "/v1/accept", map[string]any{"events": []string{"chat:1:3"}, "taskId": task["id"], "nextAction": "review"}); code != http.StatusOK {
+		t.Fatalf("accept: %d %v", code, out)
+	}
+	for range 3 {
+		r.advance(2 * time.Minute)
+		r.keepAlive()
+		r.tick()
+	}
+	out := now()
+	text, _ := out["text"].(string)
+	if out["events"] != float64(1) || !strings.Contains(text, "> fix the major issues too") || !strings.Contains(text, "Sent again") ||
+		strings.Contains(text, "and rebase them") {
+		t.Fatalf("not handed again: %v", out)
+	}
+	notices := func() (n int) {
+		p, _ := r.s.Store.PendingFor(MainAgent, 0)
+		for _, e := range p {
+			if e.Kind == "resent" && strings.Contains(e.Body, "chat:1:2") && strings.Contains(e.Body, w) {
+				n++
+			}
+		}
+		return n
+	}
+	if n := notices(); n != 1 {
+		t.Fatalf("main told %d times", n)
+	}
+	// Still not accepted: handed again, the main not told again.
+	for range 3 {
+		r.advance(2 * time.Minute)
+		r.keepAlive()
+		r.tick()
+	}
+	if out := now(); out["events"] != float64(1) {
+		t.Fatalf("not handed a third time: %v", out)
+	}
+	if n := notices(); n != 1 {
+		t.Errorf("main told %d times", n)
+	}
+	// Accepted: never again.
+	wc.do("POST", "/v1/accept", map[string]any{"events": []string{"chat:1:2"}, "taskId": task["id"], "nextAction": "review"})
+	for range 4 {
+		r.advance(3 * time.Minute)
+		r.keepAlive()
+		r.tick()
+	}
+	if out := now(); out["events"] != float64(0) {
+		t.Errorf("an accepted message was handed again: %v", out)
 	}
 }

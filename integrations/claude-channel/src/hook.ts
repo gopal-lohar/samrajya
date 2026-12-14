@@ -76,11 +76,27 @@ export async function waitForEvents(bridge: Bridge, agent: Agent | undefined, wr
  * at once, without waiting, so a session that works for an hour still hears
  * a person within one tool call. Returns the messages, or '' for none.
  */
-export async function checkMidTurn(bridge: Bridge, agent: Agent | undefined, timeoutMs = 4000): Promise<string> {
-  if (!agent) return '';
+export async function checkMidTurn(bridge: Bridge, agent: Agent | undefined, timeoutMs = 4000, input = ''): Promise<string> {
+  if (!agent || inSubagent(input)) return '';
   const out = await bridge.request<{ events?: number; text?: string }>('POST', '/v1/wait',
     { agent: agent.id, secret: agent.secret, now: true }, AbortSignal.timeout(timeoutMs));
   return out.events && out.text ? out.text : '';
+}
+
+/**
+ * Whether a hook call comes from a subagent the session started (Claude
+ * Code's Agent tool): its input names the subagent in agent_id. What the
+ * hook prints there goes to the subagent, not to the session, so messages
+ * are not taken there: the session's own next tool call, or its waiter,
+ * takes them.
+ */
+export function inSubagent(input: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(input);
+    return typeof parsed === 'object' && parsed !== null && Boolean((parsed as { agent_id?: unknown }).agent_id);
+  } catch {
+    return false;
+  }
 }
 
 /** What the PostToolUse hook prints to put messages in front of the session. */

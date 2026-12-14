@@ -116,6 +116,11 @@ type Event struct {
 
 	AcceptedAt *time.Time `json:"acceptedAt,omitempty"`
 	TaskID     string     `json:"taskId,omitempty"`
+	// HandedAt is when the event was last handed to its agent's session
+	// (its launch brief, its waiter or a check after a tool call), Resent how
+	// many times it was handed again because the session did not accept it.
+	HandedAt *time.Time `json:"handedAt,omitempty"`
+	Resent   int        `json:"resent,omitempty"`
 	// NudgedAt is when the person was told the ping is still waiting.
 	NudgedAt *time.Time `json:"nudgedAt,omitempty"`
 	// Conversation is where the event came from and a reply goes, e.g.
@@ -612,6 +617,70 @@ func (s *Store) PendingFor(agent string, after uint64) ([]Event, error) {
 		})
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return out, err
+}
+
+// MarkHanded records that events were handed to their agent's session at.
+func (s *Store) MarkHanded(ids []string, at time.Time) error {
+	return s.db.Update(func(tx *bolt.Tx) error { return markHanded(tx, ids, at) })
+}
+
+func markHanded(tx *bolt.Tx, ids []string, at time.Time) error {
+	b := tx.Bucket(bEvents)
+	for _, id := range ids {
+		var e Event
+		if err := getJSON(b, id, &e); err != nil {
+			return fmt.Errorf("event %s: %w", id, err)
+		}
+		e.HandedAt = &at
+		if err := putJSON(b, id, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Resend makes the events agent was handed but has not accepted, handed
+// longer than after ago, wait to be handed to it again: its delivery mark
+// goes back to before the first of them. It returns them, each with Resent
+// counted up. A session may lose what it was handed (it went to a subagent,
+// or the hook that carried it timed out), so nothing handed over is taken
+// as seen until the session accepts it.
+func (s *Store) Resend(agent string, after time.Duration) ([]Event, error) {
+	var out []Event
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		ab := tx.Bucket(bAgents)
+		var a Agent
+		if err := getJSON(ab, agent, &a); err != nil {
+			return fmt.Errorf("agent %s: %w", agent, err)
+		}
+		handed := max(a.DeliveredSeq, a.BriefSeq)
+		now := s.now()
+		eb := tx.Bucket(bEvents)
+		err := eb.ForEach(func(_, v []byte) error {
+			var e Event
+			if err := json.Unmarshal(v, &e); err != nil {
+				return err
+			}
+			if e.AcceptedAt == nil && e.Owner() == agent && e.Seq <= handed && e.HandedAt != nil && now.Sub(*e.HandedAt) > after {
+				out = append(out, e)
+			}
+			return nil
+		})
+		if err != nil || len(out) == 0 {
+			return err
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+		for i := range out {
+			out[i].Resent++
+			if err := putJSON(eb, out[i].ID, out[i]); err != nil {
+				return err
+			}
+		}
+		a.DeliveredSeq = min(a.DeliveredSeq, out[0].Seq-1)
+		a.BriefSeq = min(a.BriefSeq, out[0].Seq-1)
+		return putJSON(ab, a.ID, a)
+	})
 	return out, err
 }
 

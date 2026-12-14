@@ -244,6 +244,7 @@ func (sv *Supervisor) check(ctx context.Context, a Agent, byName map[string]Sess
 			sv.retire(ctx, a, byName, why)
 			return
 		}
+		sv.resend(a)
 		if sv.deaf(a) {
 			// Its waiter is gone (the hook failed, Claude Code ended it, or
 			// its turn ended on an error), so it would never hear of what
@@ -284,6 +285,35 @@ func (sv *Supervisor) check(ctx context.Context, a Agent, byName map[string]Sess
 		// A new event after giving up is a reason to try again.
 		if p, _ := sv.Store.PendingFor(a.ID, 0); len(p) > 0 && p[len(p)-1].ReceivedAt.After(a.StoppedAt) {
 			sv.update(a, func(x *Agent) { x.State, x.Failures, x.RetryAt = AgentIdle, 0, time.Time{} })
+		}
+	}
+}
+
+// resendAfter is how long an event handed to a session may stay unaccepted
+// before it is handed over again. Sessions accept what they are handed
+// first thing, so this is long enough only for a slow tool call.
+const resendAfter = 5 * time.Minute
+
+// resend hands an agent again what it was handed and did not accept, and
+// tells the main the first time, so a message that never reached the
+// session is not lost silently.
+func (sv *Supervisor) resend(a Agent) {
+	again, err := sv.Store.Resend(a.ID, resendAfter)
+	if err != nil {
+		sv.Logger.Printf("supervisor: resend to %s: %v", a.ID, err)
+		return
+	}
+	if len(again) == 0 {
+		return
+	}
+	sv.Server.Wake()
+	for _, e := range again {
+		sv.Logger.Printf("supervisor: %s did not accept %s within %s of its hand-over; handing it over again (%d)", a.ID, e.ID, resendAfter, e.Resent)
+		if e.Resent == 1 && a.ID != MainAgent && e.Source != "samrajya" {
+			sv.Server.NoticeFor(MainAgent, fmt.Sprintf("resent-%s", e.ID), "resent",
+				fmt.Sprintf("Worker %s (task %s) was handed %s %s ago and has not accepted it; it is being handed the message again. "+
+					"If it still does not take it, message the worker or take the message yourself.",
+					a.ID, a.TaskID, e.ID, sv.now().Sub(e.ReceivedAt).Round(time.Minute)))
 		}
 	}
 }

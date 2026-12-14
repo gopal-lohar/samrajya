@@ -17,7 +17,9 @@ each worker) loads this plugin. It:
   `PostToolUse` hook (`--poll`) takes what waits for the agent at once and
   puts it in front of the session (`additionalContext`). A person is heard
   within one tool call, not when a long turn ends. It never blocks: no
-  messages or mahamantri down, it prints nothing.
+  messages or mahamantri down, it prints nothing. It takes nothing for a
+  tool call inside a subagent (its input has `agent_id`): what it printed
+  there would reach the subagent, not the session.
 - **gives it its tools.** All agents get:
   - `samrajya_accept`: accept a message into a task, or alone for a message
     answered on the spot;

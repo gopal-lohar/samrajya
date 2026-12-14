@@ -178,6 +178,16 @@ a new waiter.
   that is up reads the message within one tool call. A single long tool
   call (a test run) still delays it, so long commands belong in the
   background.
+- The hook also runs for tool calls inside a subagent the session started
+  (Claude Code's Agent tool). Its output goes to the subagent, which may
+  keep it to itself, so the hook takes nothing there: its input names the
+  subagent in `agent_id`. A message once went to a subagent this way and
+  never reached the session.
+- Handed over is not taken as read. A message handed over and not accepted
+  within 5 minutes is handed over again, marked "sent again", until it is
+  accepted; the first time, the main is told which worker has not taken
+  which message. Sessions accept what they are handed first thing, so only
+  a lost hand-over (or a slow tool call) gets there.
 - If a session is between turns with no waiter while a message has waited
   90s, the supervisor relaunches it with the message in its brief. Delivery
   therefore does not depend on the hook alone.

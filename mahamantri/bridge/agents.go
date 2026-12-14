@@ -173,17 +173,22 @@ func (s *Store) Launching(id, prefix string) (Agent, error) {
 			return fmt.Errorf("agent %s: %w", id, err)
 		}
 		a.BriefSeq = 0
+		var briefed []string
 		err := tx.Bucket(bEvents).ForEach(func(_, v []byte) error {
 			var e Event
 			if err := json.Unmarshal(v, &e); err != nil {
 				return err
 			}
-			if e.AcceptedAt == nil && e.Owner() == id && e.Seq > a.BriefSeq {
-				a.BriefSeq = e.Seq
+			if e.AcceptedAt == nil && e.Owner() == id {
+				briefed = append(briefed, e.ID)
+				a.BriefSeq = max(a.BriefSeq, e.Seq)
 			}
 			return nil
 		})
 		if err != nil {
+			return err
+		}
+		if err := markHanded(tx, briefed, s.now()); err != nil {
 			return err
 		}
 		a.Gen++

@@ -37,9 +37,14 @@ if (process.argv[2] === '--turn') {
 if (process.argv[2] === '--poll') {
   // A hook after each tool call: hand the session what waits, at once.
   // Never block or fail the session: on any error, say nothing.
-  process.stdin.resume().on('error', () => {});
+  let raw = '';
   try {
-    const text = await checkMidTurn(new Bridge(discoveryPath), agent);
+    for await (const chunk of process.stdin) raw += chunk;
+  } catch {
+    // No input: the call is the session's own.
+  }
+  try {
+    const text = await checkMidTurn(new Bridge(discoveryPath), agent, 4000, raw);
     if (text) process.stdout.write(midTurnOutput(text));
   } catch {
     // mahamantri is restarting: the waiter at the turn's end still delivers.

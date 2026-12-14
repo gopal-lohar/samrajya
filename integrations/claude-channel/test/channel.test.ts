@@ -328,6 +328,16 @@ test('after a tool call, the session is handed waiting messages at once, and not
   assert.equal(out.hookSpecificOutput.hookEventName, 'PostToolUse');
   assert.match(out.hookSpecificOutput.additionalContext, /^Samrajya: new messages for you[^]*\[event chat:1:2\] stop, use the other PR/);
   assert.equal(bridge.requests.filter((r) => r.path === '/v1/turn').length, 0, 'a turn in progress is not reported');
+  // A tool call inside a subagent the session started: its output would go
+  // to the subagent, so nothing is taken there; the session's next call gets it.
+  bridge.say('[event chat:1:3] and add a test');
+  const asked = bridge.requests.filter((r) => r.path === '/v1/wait').length;
+  const sub = await hook(['--poll'], agent, JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', agent_id: 'a1', agent_type: 'general-purpose' }));
+  assert.equal(sub.code, 0);
+  assert.equal(sub.stdout, '');
+  assert.equal(bridge.requests.filter((r) => r.path === '/v1/wait').length, asked, 'a subagent does not take messages');
+  const own = await hook(['--poll'], agent, JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Agent' }));
+  assert.match(JSON.parse(own.stdout).hookSpecificOutput.additionalContext, /\[event chat:1:3\] and add a test/);
   // No agent, or mahamantri down: nothing, and the session goes on.
   assert.equal((await hook(['--poll'], { ...agent, SAMRAJYA_AGENT: '' })).stdout, '');
   assert.equal(await checkMidTurn(new Bridge(discoveryPath), undefined), '');
