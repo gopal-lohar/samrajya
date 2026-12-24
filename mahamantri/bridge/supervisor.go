@@ -433,18 +433,46 @@ func (sv *Supervisor) tellAuthors(ctx context.Context, a Agent, msg string) {
 	}
 }
 
-// hasWork: the main always; a worker when it has events it has not
+// workload is what is there to do, read once for every agent: agents are
+// kept for good, so asking the store about each in turn costs more with
+// every task there ever was.
+type workload struct {
+	pending map[string][]Event // by agent, oldest first
+	tasks   map[string]Task    // the open ones, by id
+}
+
+func (sv *Supervisor) workload() (workload, error) {
+	w := workload{pending: map[string][]Event{}, tasks: map[string]Task{}}
+	events, err := sv.Store.PendingFor("", 0)
+	if err != nil {
+		return w, err
+	}
+	for _, e := range events {
+		w.pending[e.Owner()] = append(w.pending[e.Owner()], e)
+	}
+	tasks, err := sv.Store.Tasks(false)
+	for _, t := range tasks {
+		w.tasks[t.ID] = t
+	}
+	return w, err
+}
+
+// has: the main always has work; a worker when it has events it has not
 // accepted, or its task is queued or being worked on. A task waiting for
 // approval, blocked, paused or done waits for a new event.
+func (w workload) has(a Agent) bool {
+	if a.Role == RoleMain || len(w.pending[a.ID]) > 0 {
+		return true
+	}
+	t := w.tasks[a.TaskID]
+	return t.Status == Queued || t.Status == Working
+}
+
+// hasWork is workload.has as of now, for one agent.
 func (sv *Supervisor) hasWork(a Agent) bool {
-	if a.Role == RoleMain {
-		return true
-	}
-	if p, _ := sv.Store.PendingFor(a.ID, 0); len(p) > 0 {
-		return true
-	}
-	t, err := sv.Store.Task(a.TaskID)
-	return err == nil && (t.Status == Queued || t.Status == Working)
+	pending, _ := sv.Store.PendingFor(a.ID, 0)
+	t, _ := sv.Store.Task(a.TaskID)
+	return workload{pending: map[string][]Event{a.ID: pending}, tasks: map[string]Task{a.TaskID: t}}.has(a)
 }
 
 const limitClearedKey = "limit.cleared"
@@ -493,6 +521,11 @@ func (sv *Supervisor) launch(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	work, err := sv.workload()
+	if err != nil {
+		sv.Logger.Printf("supervisor: %v", err)
+		return
+	}
 	active := 0
 	var want []Agent
 	for _, a := range agents {
@@ -500,12 +533,12 @@ func (sv *Supervisor) launch(ctx context.Context) {
 		if running && a.Role == RoleWorker {
 			active++
 		}
-		if a.State == AgentIdle && !sv.now().Before(a.RetryAt) && sv.hasWork(a) {
+		if a.State == AgentIdle && !sv.now().Before(a.RetryAt) && work.has(a) {
 			want = append(want, a)
 		}
 	}
 	first := func(a Agent) time.Time {
-		if p, _ := sv.Store.PendingFor(a.ID, 0); len(p) > 0 {
+		if p := work.pending[a.ID]; len(p) > 0 {
 			return p[0].ReceivedAt
 		}
 		return a.CreatedAt
@@ -659,9 +692,10 @@ func (sv *Supervisor) runningByName(ctx context.Context) map[string]Session {
 func (sv *Supervisor) Queued(agent string) (int, bool) {
 	sv.defaults()
 	agents, _ := sv.Store.Agents()
+	work, _ := sv.workload()
 	ahead := 0
 	for _, a := range agents {
-		if a.Role != RoleWorker || a.State != AgentIdle || !sv.hasWork(a) {
+		if a.Role != RoleWorker || a.State != AgentIdle || !work.has(a) {
 			continue
 		}
 		if a.ID == agent {
