@@ -64,6 +64,10 @@ type Agent struct {
 	// Session is the runtime's id for the current session, Name its name.
 	Session string `json:"session,omitempty"`
 	Name    string `json:"name,omitempty"`
+	// Model and Effort are what the current session was launched with, from
+	// its task; empty means the launcher's own arguments decide.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 	// BriefSeq: events up to this sequence were given in the launch brief,
 	// so the feed does not send them again.
 	BriefSeq uint64 `json:"briefSeq,omitempty"`
@@ -158,8 +162,9 @@ func (s *Store) UpdateAgent(id string, f func(*Agent) error) (Agent, error) {
 }
 
 // Launching fences out the agent's current session and records a new launch:
-// a new generation and secret, state starting, and in BriefSeq the last of
-// its pending events, which its launch brief carries. It returns the agent
+// a new generation and secret, state starting, its task's model and effort,
+// and in BriefSeq the last of its pending events, which its launch brief
+// carries. It returns the agent
 // as it must be launched, named <prefix>-<id>-g<gen>.
 func (s *Store) Launching(id, prefix string) (Agent, error) {
 	secret, err := newSecret()
@@ -171,6 +176,14 @@ func (s *Store) Launching(id, prefix string) (Agent, error) {
 		b := tx.Bucket(bAgents)
 		if err := getJSON(b, id, &a); err != nil {
 			return fmt.Errorf("agent %s: %w", id, err)
+		}
+		a.Model, a.Effort = "", ""
+		if a.TaskID != "" {
+			var t Task
+			if err := getJSON(tx.Bucket(bTasks), a.TaskID, &t); err != nil {
+				return fmt.Errorf("task %s: %w", a.TaskID, err)
+			}
+			a.Model, a.Effort = t.Model, t.Effort
 		}
 		a.BriefSeq = 0
 		var briefed []string
@@ -229,6 +242,9 @@ func (s *Store) TaskForConversation(conv string) (Task, error) {
 //
 // events (the messages that asked for the work) are accepted into the task
 // in the same transaction, so they are not left pending with the main.
+//
+// n's model and effort, when given, also apply to a task that exists, from
+// its worker's next start.
 func (s *Store) Dispatch(n NewTask, conv string, route bool, brief string, events ...string) (Task, error) {
 	if strings.TrimSpace(brief) == "" {
 		return Task{}, errors.New("say what the worker is to do (brief)")
@@ -238,6 +254,9 @@ func (s *Store) Dispatch(n NewTask, conv string, route bool, brief string, event
 	}
 	if route && conv == "" {
 		return Task{}, errors.New("route needs a conversation")
+	}
+	if err := checkRuntime(n.Model, n.Effort); err != nil {
+		return Task{}, err
 	}
 	var t Task
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -249,6 +268,7 @@ func (s *Store) Dispatch(n NewTask, conv string, route bool, brief string, event
 					return err
 				}
 				found = true
+				t.setRuntime(n.Model, n.Effort)
 			}
 		}
 		if !found {

@@ -128,6 +128,8 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, _ string) {
 		Route        *bool    `json:"route"`
 		Links        []string `json:"links"`
 		Events       []string `json:"events"`
+		Model        string   `json:"model"`
+		Effort       string   `json:"effort"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -144,7 +146,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, _ string) {
 	if body.Route != nil {
 		route = *body.Route
 	}
-	t, err := s.Store.Dispatch(NewTask{Title: body.Title, ThreadID: body.ThreadID, Project: body.Project, Links: body.Links},
+	t, err := s.Store.Dispatch(NewTask{Title: body.Title, ThreadID: body.ThreadID, Project: body.Project, Links: body.Links, Model: body.Model, Effort: body.Effort},
 		body.Conversation, route, body.Brief, body.Events...)
 	if err == nil {
 		s.Wake()

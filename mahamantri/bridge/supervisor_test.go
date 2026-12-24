@@ -17,6 +17,7 @@ type fakeLauncher struct {
 	running  map[string]Session // by name
 	launches []string           // names
 	briefs   map[string]string  // by name
+	agents   map[string]Agent   // as launched, by name
 	stops    []string
 	fail     error
 	listErr  error
@@ -33,7 +34,7 @@ func (f *fakeLauncher) Launch(_ context.Context, a Agent, brief string) (string,
 	id := fmt.Sprintf("s%d", f.n)
 	f.running[a.Name] = Session{ID: id, Name: a.Name}
 	f.launches = append(f.launches, a.Name)
-	f.briefs[a.Name] = brief
+	f.briefs[a.Name], f.agents[a.Name] = brief, a
 	return id, nil
 }
 
@@ -82,7 +83,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, s: s, url: url, fake: fake, now: time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC), cli: map[string]*client{}}
 	clock := func() time.Time { r.clock.Lock(); defer r.clock.Unlock(); return r.now }
 	s.now, s.Store.now = clock, clock
-	r.l = &fakeLauncher{running: map[string]Session{}, briefs: map[string]string{}}
+	r.l = &fakeLauncher{running: map[string]Session{}, briefs: map[string]string{}, agents: map[string]Agent{}}
 	r.sv = &Supervisor{Store: s.Store, Server: s, Launcher: r.l, Logger: log.New(io.Discard, "", 0), MaxWorkers: 2, now: clock}
 	s.Supervisor = r.sv
 	return r

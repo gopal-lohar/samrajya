@@ -96,6 +96,9 @@ are journaled once, and agents are supervised on a server.
 - **Task**: a unit of work with an owning agent, status, next action,
   checkpoint, result, worktree, and the conversations linked to it (many
   conversations to one task: an issue today; a chat thread or PR later).
+  It may name a model and an effort (thinking level), set by the main with
+  `samrajya_dispatch` or `samrajya_update_task`: every start of its worker
+  uses them, over `agents.workerArgs`, and a change applies from the next.
 - **Agent**: a session Mahamantri runs: `id`, `role` (`main`, `worker`),
   its task, a *generation*, its runtime session id, and its state:
   `wanted` → `starting` → `live` → `stopped` (or `failed`). Separately: is it

@@ -204,6 +204,10 @@ test('tools send the attachment and map arguments; bridge errors come back as to
   assert.deepEqual(bridge.requests.filter((r) => r.path === '/v1/reply')[4]!.body, { conversation: 'telegram:7', edit: '501', body: 'Fixed' });
   await call('samrajya_dispatch', { brief: 'write the notes', conversation: 'telegram:7', route: false, links: ['ENG-1'] });
   assert.deepEqual(bridge.requests.find((r) => r.path === '/v1/dispatch')!.body, { brief: 'write the notes', conversation: 'telegram:7', route: false, links: ['ENG-1'] });
+  await call('samrajya_dispatch', { brief: 'audit', model: 'claude-opus-5-6', effort: 'xhigh' });
+  assert.deepEqual(bridge.requests.filter((r) => r.path === '/v1/dispatch')[1]!.body, { brief: 'audit', model: 'claude-opus-5-6', effort: 'xhigh' });
+  await call('samrajya_update_task', { task_id: 'T2', effort: 'default' });
+  assert.deepEqual(bridge.requests.find((r) => r.path === '/v1/tasks/T2')!.body, { effort: 'default' });
   await call('samrajya_fetch', { event_id: 'telegram:7:11', ref: 'f1' });
   assert.deepEqual(bridge.requests.find((r) => r.path === '/v1/fetch')!.body, { eventId: 'telegram:7:11', ref: 'f1' });
   await call('samrajya_restart', { kind: 'deploy', ref: 'shorter-replies', reason: 'Shorter replies; tests pass' });

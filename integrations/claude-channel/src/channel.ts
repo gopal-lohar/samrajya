@@ -14,6 +14,8 @@ export const notAnAgent = `Samrajya's tools. This session is not one of Samrajya
 
 const str = (description: string) => ({ type: 'string', description });
 
+const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 const tools = [
   {
     name: 'samrajya_status',
@@ -52,7 +54,7 @@ const tools = [
   },
   {
     name: 'samrajya_update_task',
-    description: 'Update a task: status (queued, working, waiting_approval, blocked, paused, done, cancelled), next action, checkpoint, result. done requires a result.',
+    description: 'Update a task: status (queued, working, waiting_approval, blocked, paused, done, cancelled), next action, checkpoint, result; the main also the model and effort its worker is started with. done requires a result.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -61,6 +63,8 @@ const tools = [
         next_action: str('What happens next'),
         checkpoint: str('Where things stand, enough to resume from'),
         result: str('What was achieved and how it was verified'),
+        model: str('The main only: model for its worker, as in samrajya_dispatch, from the worker\'s next start; "default" clears it'),
+        effort: { type: 'string', enum: [...efforts, 'default'], description: 'The main only: thinking level for its worker, from the worker\'s next start; "default" clears it' },
       },
       required: ['task_id'],
       additionalProperties: false,
@@ -150,7 +154,7 @@ const tools = [
   },
   {
     name: 'samrajya_agents',
-    description: 'Every agent (the main and a worker per task): its task, state (idle, starting, live, failed), whether it is mid-step, and its last report.',
+    description: 'Every agent (the main and a worker per task): its task, state (idle, starting, live, failed), whether it is mid-step, its last report, and the model and effort it runs with when its task sets them (the task\'s own apply from the next start).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -167,6 +171,8 @@ const tools = [
         links: { type: 'array', items: { type: 'string' }, description: 'References for the worker: an issue key, a PR or doc URL' },
         event_ids: { type: 'array', items: { type: 'string' }, description: 'The messages that asked for this work: they go into the worker\'s task' },
         project: str('Workspace project'),
+        model: str('Model for this worker, at every start: fable, opus, sonnet, haiku or a full model id such as claude-opus-5-6. Omit for what every worker runs with. For a conversation that already has a worker, from its next start'),
+        effort: { type: 'string', enum: efforts, description: 'Thinking level for this worker, likewise' },
       },
       required: ['brief'],
       additionalProperties: false,
@@ -327,7 +333,7 @@ export function createChannel(opts: ChannelOptions) {
       case 'samrajya_create_task':
         return bridge.request('POST', '/v1/tasks', { title: a.title, links: a.links, project: a.project });
       case 'samrajya_update_task':
-        return bridge.request('POST', `/v1/tasks/${encodeURIComponent(a.task_id)}`, { status: a.status, nextAction: a.next_action, checkpoint: a.checkpoint, result: a.result });
+        return bridge.request('POST', `/v1/tasks/${encodeURIComponent(a.task_id)}`, { status: a.status, nextAction: a.next_action, checkpoint: a.checkpoint, result: a.result, model: a.model, effort: a.effort });
       case 'samrajya_tasks':
         return a.task_id ? bridge.request('GET', `/v1/tasks/${encodeURIComponent(a.task_id)}`) : bridge.request('GET', `/v1/tasks${a.all ? '?all=1' : ''}`);
       case 'samrajya_reply':
@@ -347,7 +353,7 @@ export function createChannel(opts: ChannelOptions) {
         return bridge.request('GET', '/v1/agents');
       case 'samrajya_dispatch':
         return bridge.request('POST', '/v1/dispatch', {
-          title: a.title, brief: a.brief, project: a.project, conversation: a.conversation, threadId: a.thread_id, route: a.route, links: a.links, events: a.event_ids,
+          title: a.title, brief: a.brief, project: a.project, conversation: a.conversation, threadId: a.thread_id, route: a.route, links: a.links, events: a.event_ids, model: a.model, effort: a.effort,
         });
       case 'samrajya_fetch':
         return bridge.request('POST', '/v1/fetch', { eventId: a.event_id, ref: a.ref });

@@ -59,6 +59,17 @@ func TestClaudeLauncherStartsABackgroundSessionAsTheAgent(t *testing.T) {
 		t.Errorf("worker argv %q", got)
 	}
 
+	if slices.Contains(got, "--effort") {
+		t.Errorf("an effort nobody asked for: %q", got)
+	}
+
+	// A task's own model and effort come after the configured arguments:
+	// Claude Code takes the last of a repeated flag.
+	l.Launch(context.Background(), bridge.Agent{ID: "w-T3", Role: bridge.RoleWorker, Name: "samrajya-w-T3-g3", Secret: "s", Model: "claude-opus-5-6", Effort: "xhigh"}, "do T3")
+	if n := len(got); !slices.Equal(got[n-8:], []string{"--model", "sonnet", "--model", "claude-opus-5-6", "--effort", "xhigh", "--", "do T3"}) {
+		t.Errorf("argv %q", got)
+	}
+
 	l.Launch(context.Background(), bridge.Agent{ID: "main", Role: bridge.RoleMain, Name: "samrajya-main-g1", Secret: "m"}, "hello")
 	if !slices.Contains(got, "Edit") || !slices.Contains(got, "Write") || at("--remote-control") != "Samrajya" || at("--append-system-prompt-file") != "/roles/main.md" {
 		t.Errorf("main argv %q", got)

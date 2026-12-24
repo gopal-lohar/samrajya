@@ -192,6 +192,10 @@ type Task struct {
 	// Links are references for people and agents: an issue, a PR, a doc.
 	Links    []string `json:"links,omitempty"`
 	Worktree string   `json:"worktree,omitempty"`
+	// Model and Effort are what its worker's session is started with, from
+	// its next start on; empty means as every worker (agents.workerArgs).
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // Owner is the agent that owns the task.
@@ -211,6 +215,8 @@ type NewTask struct {
 	ThreadID string   `json:"threadId,omitempty"`
 	Project  string   `json:"project,omitempty"`
 	Links    []string `json:"links,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Effort   string   `json:"effort,omitempty"`
 }
 
 // TaskUpdate changes a task; empty fields are left as they are.
@@ -220,6 +226,9 @@ type TaskUpdate struct {
 	Checkpoint string `json:"checkpoint,omitempty"`
 	Result     string `json:"result,omitempty"`
 	Worktree   string `json:"worktree,omitempty"`
+	// Model and Effort are the main's to set; "default" clears one.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // Action is a significant external effect - a Linear reply, a status change
@@ -860,16 +869,21 @@ func newTask(b *bolt.Bucket, n NewTask, now time.Time) (Task, error) {
 	if strings.TrimSpace(n.Title) == "" {
 		return Task{}, errors.New("a task needs a title")
 	}
+	if err := checkRuntime(n.Model, n.Effort); err != nil {
+		return Task{}, err
+	}
 	seq, err := b.NextSequence()
 	if err != nil {
 		return Task{}, err
 	}
 	t := Task{ID: fmt.Sprintf("T%d", seq), Title: n.Title, Issue: n.Issue, ThreadID: n.ThreadID, Project: n.Project,
 		Links: n.Links, Status: Queued, CreatedAt: now, UpdatedAt: now}
+	t.setRuntime(n.Model, n.Effort)
 	return t, putJSON(b, t.ID, t)
 }
 
-// UpdateTask changes a task's status, next action, checkpoint or result. A
+// UpdateTask changes a task's status, next action, checkpoint or result, or
+// the model and effort its worker is started with. A
 // task is only done with a result saying what was achieved.
 func (s *Store) UpdateTask(id string, u TaskUpdate) (Task, error) {
 	return s.UpdateTaskAs(MainAgent, id, u)
@@ -880,6 +894,12 @@ func (s *Store) UpdateTaskAs(caller, id string, u TaskUpdate) (Task, error) {
 	if u.Status != "" && !taskStates[u.Status] {
 		return Task{}, fmt.Errorf("status %q is not one of queued, working, waiting_approval, blocked, paused, done, cancelled", u.Status)
 	}
+	if err := checkRuntime(u.Model, u.Effort); err != nil {
+		return Task{}, err
+	}
+	if caller != MainAgent && (u.Model != "" || u.Effort != "") {
+		return Task{}, fmt.Errorf("%w: only the main sets a worker's model and effort", ErrForbidden)
+	}
 	var t Task
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bTasks)
@@ -889,6 +909,7 @@ func (s *Store) UpdateTaskAs(caller, id string, u TaskUpdate) (Task, error) {
 		if err := mayTouch(caller, t.Owner()); err != nil {
 			return fmt.Errorf("task %s: %w", id, err)
 		}
+		t.setRuntime(u.Model, u.Effort)
 		if u.Worktree != "" {
 			t.Worktree = u.Worktree
 		}

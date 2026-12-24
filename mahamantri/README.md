@@ -125,7 +125,8 @@ registered in `main.go` with its policy.
   [`../senapati/worker.md`](../senapati/worker.md). It acts only on its own
   task and replies only in its task's conversations; the bridge enforces this.
 - `agents.mainArgs` and `agents.workerArgs` are added to the launches, for
-  example `["--model", "sonnet"]`.
+  example `["--model", "sonnet"]`. One worker can be given its own model and
+  effort (thinking level) instead: the main sets them on its task.
 
 **How messages reach a session.** Each session's plugin attaches it as its
 agent, with a per-launch secret: a replaced session can no longer act. Its

@@ -101,6 +101,14 @@ func (l *claudeLauncher) Launch(ctx context.Context, a bridge.Agent, brief strin
 		argv = append(argv, "--remote-control", rc)
 	}
 	argv = append(argv, extra...)
+	// After the configured arguments: of a repeated flag Claude Code takes
+	// the last.
+	if a.Model != "" {
+		argv = append(argv, "--model", a.Model)
+	}
+	if a.Effort != "" {
+		argv = append(argv, "--effort", a.Effort)
+	}
 	argv = append(argv, "--", brief)
 	out, err := l.run(ctx, argv, l.dir)
 	if err != nil {
