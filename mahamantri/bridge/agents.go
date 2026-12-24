@@ -187,16 +187,11 @@ func (s *Store) Launching(id, prefix string) (Agent, error) {
 		}
 		a.BriefSeq = 0
 		var briefed []string
-		err := tx.Bucket(bEvents).ForEach(func(_, v []byte) error {
-			var e Event
-			if err := json.Unmarshal(v, &e); err != nil {
-				return err
-			}
-			if e.AcceptedAt == nil && e.Owner() == id {
+		err := eachPending(tx, func(e Event) {
+			if e.Owner() == id {
 				briefed = append(briefed, e.ID)
 				a.BriefSeq = max(a.BriefSeq, e.Seq)
 			}
-			return nil
 		})
 		if err != nil {
 			return err

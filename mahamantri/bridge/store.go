@@ -11,6 +11,7 @@
 package bridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -630,19 +631,38 @@ func (s *Store) Pending(after uint64) ([]Event, error) { return s.PendingFor("",
 func (s *Store) PendingFor(agent string, after uint64) ([]Event, error) {
 	var out []Event
 	err := s.db.View(func(tx *bolt.Tx) error {
-		return tx.Bucket(bEvents).ForEach(func(_, v []byte) error {
-			var e Event
-			if err := json.Unmarshal(v, &e); err != nil {
-				return err
-			}
-			if e.AcceptedAt == nil && e.Seq > after && (agent == "" || e.Owner() == agent) {
+		return eachPending(tx, func(e Event) {
+			if e.Seq > after && (agent == "" || e.Owner() == agent) {
 				out = append(out, e)
 			}
-			return nil
 		})
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
 	return out, err
+}
+
+// acceptedField is how an accepted event is stored (putJSON). Quotes in a
+// text are stored escaped, so nothing a person writes looks like it.
+var acceptedField = []byte(`"acceptedAt":"`)
+
+// eachPending calls f with every event not yet accepted. Events are kept for
+// good and nearly all are accepted, so those are told by their stored bytes:
+// decoding each one, for every question about what is pending, is what this
+// avoids.
+func eachPending(tx *bolt.Tx, f func(Event)) error {
+	return tx.Bucket(bEvents).ForEach(func(_, v []byte) error {
+		if bytes.Contains(v, acceptedField) {
+			return nil
+		}
+		var e Event
+		if err := json.Unmarshal(v, &e); err != nil {
+			return err
+		}
+		if e.AcceptedAt == nil {
+			f(e)
+		}
+		return nil
+	})
 }
 
 // MarkHanded records that events were handed to their agent's session at.
@@ -682,15 +702,10 @@ func (s *Store) Resend(agent string, after time.Duration) ([]Event, error) {
 		handed := max(a.DeliveredSeq, a.BriefSeq)
 		now := s.now()
 		eb := tx.Bucket(bEvents)
-		err := eb.ForEach(func(_, v []byte) error {
-			var e Event
-			if err := json.Unmarshal(v, &e); err != nil {
-				return err
-			}
-			if e.AcceptedAt == nil && e.Owner() == agent && e.Seq <= handed && e.HandedAt != nil && now.Sub(*e.HandedAt) > after {
+		err := eachPending(tx, func(e Event) {
+			if e.Owner() == agent && e.Seq <= handed && e.HandedAt != nil && now.Sub(*e.HandedAt) > after {
 				out = append(out, e)
 			}
-			return nil
 		})
 		if err != nil || len(out) == 0 {
 			return err
