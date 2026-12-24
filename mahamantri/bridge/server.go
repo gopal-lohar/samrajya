@@ -206,6 +206,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			var u TaskUpdate
 			if decode(w, r, &u) {
 				t, err := s.Store.UpdateTaskAs(agent, strings.TrimPrefix(path, "/v1/tasks/"), u)
+				if err == nil {
+					s.Wake() // the main may have been told of it
+				}
 				reply(w, t, err)
 			}
 		})

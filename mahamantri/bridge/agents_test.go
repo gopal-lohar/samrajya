@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	bolt "go.etcd.io/bbolt"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -229,18 +230,20 @@ func TestLaunchingFencesAndBriefsTheAgent(t *testing.T) {
 	}
 }
 
-func TestReportsReachTheMainOnlyWhenTheyNeedIt(t *testing.T) {
+func TestEveryReportButProgressReachesTheMain(t *testing.T) {
 	s := workerStore(t)
 	s.ingestPing(issuePing("ENG-1", "uuid-1", "c1", "c1"), "")
 	w := owner(t, s, "c1")
 	s.Report(w, ReportProgress, "halfway")
-	s.Report(w, ReportDone, "PR open")
 	if p, _ := s.PendingFor(MainAgent, 0); len(p) != 0 {
 		t.Errorf("main got %+v", p)
 	}
-	s.Report(w, ReportBlocked, "need a login")
-	if p, _ := s.PendingFor(MainAgent, 0); len(p) != 1 || p[0].Kind != "report" {
-		t.Errorf("main got %+v", p)
+	for i, kind := range []string{ReportDone, ReportBlocked, ReportDecision} {
+		s.Report(w, kind, "about "+kind)
+		p, _ := s.PendingFor(MainAgent, 0)
+		if len(p) != i+1 || p[i].Kind != "report" || !strings.Contains(p[i].Body, "about "+kind) {
+			t.Errorf("after %s the main has %+v", kind, p)
+		}
 	}
 	if _, err := s.Message(MainAgent, w, "also check mobile"); err != nil {
 		t.Fatal(err)

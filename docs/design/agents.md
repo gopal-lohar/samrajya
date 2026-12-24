@@ -184,9 +184,10 @@ finishes, is blocked or needs a decision. It takes no other work.
 Existing tools keep their names and are checked against the caller.
 New: for the main, `samrajya_agents`, `samrajya_dispatch`,
 `samrajya_message`, `samrajya_stop_agent`; for workers, `samrajya_report`.
-Reports are state shown by `samrajya_agents`; only `blocked` and
-`needs_decision` reach the main as events, so finishing workers do not keep
-the main in turns.
+Reports are state shown by `samrajya_agents`; `done`, `blocked` and
+`needs_decision` also reach the main as events, `progress` does not. A worker
+that sets its task to done, waiting_approval or blocked without such a report
+is told of the same way, so none stops working unnoticed.
 
 ## Limits, status, nudges
 

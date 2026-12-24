@@ -889,7 +889,9 @@ func (s *Store) UpdateTask(id string, u TaskUpdate) (Task, error) {
 	return s.UpdateTaskAs(MainAgent, id, u)
 }
 
-// UpdateTaskAs is UpdateTask by an agent, which may update only its own task.
+// UpdateTaskAs is UpdateTask by an agent, which may update only its own
+// task. The main is told when a worker sets a status it stops at
+// (tellStatus).
 func (s *Store) UpdateTaskAs(caller, id string, u TaskUpdate) (Task, error) {
 	if u.Status != "" && !taskStates[u.Status] {
 		return Task{}, fmt.Errorf("status %q is not one of queued, working, waiting_approval, blocked, paused, done, cancelled", u.Status)
@@ -909,6 +911,7 @@ func (s *Store) UpdateTaskAs(caller, id string, u TaskUpdate) (Task, error) {
 		if err := mayTouch(caller, t.Owner()); err != nil {
 			return fmt.Errorf("task %s: %w", id, err)
 		}
+		before := t.Status
 		t.setRuntime(u.Model, u.Effort)
 		if u.Worktree != "" {
 			t.Worktree = u.Worktree
@@ -929,6 +932,11 @@ func (s *Store) UpdateTaskAs(caller, id string, u TaskUpdate) (Task, error) {
 			return errors.New("a task is done only with a result: what was achieved and how it was verified")
 		}
 		t.UpdatedAt = s.now()
+		if caller != MainAgent && t.Status != before {
+			if err := s.tellStatus(tx, caller, t); err != nil {
+				return err
+			}
+		}
 		return putJSON(b, t.ID, t)
 	})
 	return t, err
