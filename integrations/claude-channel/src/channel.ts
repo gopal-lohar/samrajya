@@ -215,7 +215,7 @@ const tools = [
   },
   {
     name: 'samrajya_report',
-    description: 'Report on your task to the main session: progress, done, blocked or needs_decision. Blocked and needs_decision reach it at once; the rest show in samrajya_agents.',
+    description: 'Report on your task to the main session: progress, done, blocked or needs_decision. Done, blocked and needs_decision reach it at once; progress shows in samrajya_agents.',
     inputSchema: {
       type: 'object',
       properties: { kind: { type: 'string', enum: ['progress', 'done', 'blocked', 'needs_decision'] }, body: str('What happened, with evidence') },

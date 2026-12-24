@@ -334,9 +334,12 @@ func (s *Store) Message(from, to, body string) (Event, error) {
 	return e, err
 }
 
-// Report records what a worker says about its task. Blocked and
-// needs-decision reports reach the main as events; the rest are state the
-// main reads with Agents.
+// reportSays is what the main is told a worker's report means. Progress is
+// not among them: it is state the main reads with Agents.
+var reportSays = map[string]string{ReportDone: "is done", ReportBlocked: "is blocked", ReportDecision: "needs a decision"}
+
+// Report records what a worker says about its task. That it is done, is
+// blocked or needs a decision reaches the main as an event.
 func (s *Store) Report(agent, kind, body string) error {
 	switch kind {
 	case ReportProgress, ReportDone, ReportBlocked, ReportDecision:
@@ -353,13 +356,49 @@ func (s *Store) Report(agent, kind, body string) error {
 		if err := putJSON(b, a.ID, a); err != nil {
 			return err
 		}
-		if kind == ReportBlocked || kind == ReportDecision {
-			what := map[string]string{ReportBlocked: "is blocked", ReportDecision: "needs a decision"}[kind]
+		if what := reportSays[kind]; what != "" {
 			return s.putNotice(tx, MainAgent, fmt.Sprintf("report-%s-%d", agent, s.now().UnixNano()), "report",
 				fmt.Sprintf("Worker %s (task %s) %s:\n%s", agent, a.TaskID, what, body))
 		}
 		return nil
 	})
+}
+
+// statusTold lists, for each status that means a worker stopped working on
+// its task, the reports that tell the main so.
+var statusTold = map[string][]string{
+	Done:            {ReportDone},
+	WaitingApproval: {ReportDone, ReportBlocked, ReportDecision},
+	Blocked:         {ReportBlocked, ReportDecision},
+}
+
+// reportCovers is how long before a status change a report still counts as
+// telling of it: workers report and set the status one after the other.
+const reportCovers = 10 * time.Minute
+
+// tellStatus tells the main that worker set its task to a status it stops
+// at, unless its report just did, so a worker that never reports does not
+// finish unnoticed.
+func (s *Store) tellStatus(tx *bolt.Tx, worker string, t Task) error {
+	told, stops := statusTold[t.Status]
+	if !stops {
+		return nil
+	}
+	var a Agent
+	if err := getJSON(tx.Bucket(bAgents), worker, &a); err != nil {
+		return fmt.Errorf("agent %s: %w", worker, err)
+	}
+	kind, _, _ := strings.Cut(a.Report, ":")
+	if slices.Contains(told, kind) && s.now().Sub(a.ReportAt) <= reportCovers {
+		return nil
+	}
+	body := fmt.Sprintf("Worker %s set its task %s (%s) to %s without a report.", worker, t.ID, t.Title, t.Status)
+	if t.Status == Done {
+		body += "\nResult: " + t.Result
+	} else if t.NextAction != "" {
+		body += "\nNext action: " + t.NextAction
+	}
+	return s.putNotice(tx, MainAgent, fmt.Sprintf("status-%s-%d", t.ID, s.now().UnixNano()), "report", body)
 }
 
 func (s *Store) putNotice(tx *bolt.Tx, agent, id, kind, body string) error {
