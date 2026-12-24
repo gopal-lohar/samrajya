@@ -142,6 +142,7 @@ func run(configPath string) error {
 				mainArgs: cfg.Agents.MainArgs, workerArgs: cfg.Agents.WorkerArgs,
 				remote: cfg.Agents.RemoteControl, workerRC: cfg.Agents.WorkerRemote,
 				store: store, run: runIn, service: cfg.SelfUpdate.Service,
+				shellGuard: shellGuard(logger),
 			},
 			FreeMemory: availableMemory}
 		srv.Supervisor = sv

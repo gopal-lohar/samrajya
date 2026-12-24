@@ -179,6 +179,24 @@ Run it as a systemd user service, then use
 Stopping mahamantri never stops the sessions. They reattach when it is back,
 and messages that arrive meanwhile are redelivered by their surface.
 
+**When it goes down.** As a user service mahamantri ends with the user's
+service manager (`user@UID.service`), which systemd does not start again by
+itself. [`../scripts/samrajya-guard`](../scripts/samrajya-guard) does, from a
+system timer: twice a minute it starts the user manager if it is down, and
+mahamantri if it has been down for 30 seconds, also after a reboot. It only
+starts things, so it does not help with a mahamantri that runs but hangs.
+
+```sh
+sudo scripts/samrajya-guard install USER   # and: sudo samrajya-guard uninstall
+sudo samrajya-guard pause                  # before stopping mahamantri on purpose; then resume
+journalctl -t samrajya-guard               # what it did
+```
+
+Sessions' own shells refuse to kill the user manager, mahamantri and the
+sessions ([`../scripts/worker-shell.sh`](../scripts/worker-shell.sh), set as
+`BASH_ENV` at launch). It is a guard against mistakes: other ways to send a
+signal go around it.
+
 On each start mahamantri writes the bridge's address and a fresh token to
 `bridge.discoveryFile` (default `$XDG_STATE_HOME/samrajya/bridge.json`),
 readable only by you.

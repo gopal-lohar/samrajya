@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,7 @@ type claudeLauncher struct {
 	mainRole   string
 	workerRole string
 	service    string // mahamantri's systemd service, which sessions may not touch
+	shellGuard string // sourced by every bash of a session (scripts/worker-shell.sh); "" for none
 	mainArgs   []string
 	workerArgs []string
 	remote     string // the main's Remote Control name; "" for none
@@ -79,11 +81,18 @@ func (l *claudeLauncher) Launch(ctx context.Context, a bridge.Agent, brief strin
 	if err := writeSecret(secretFile, a.Secret); err != nil {
 		return "", err
 	}
-	settings, _ := json.Marshal(map[string]any{"env": map[string]string{
+	env := map[string]string{
 		"SAMRAJYA_AGENT":             a.ID,
 		"SAMRAJYA_AGENT_SECRET_FILE": secretFile,
 		"SAMRAJYA_BRIDGE_FILE":       l.discovery,
-	}, "permissions": map[string]any{"deny": selfDeny(l.service)},
+	}
+	if l.shellGuard != "" {
+		env["BASH_ENV"] = l.shellGuard
+		if l.service != "" {
+			env["SAMRAJYA_SERVICE"] = l.service
+		}
+	}
+	settings, _ := json.Marshal(map[string]any{"env": env, "permissions": map[string]any{"deny": selfDeny(l.service)},
 		// Enable the plugin here rather than rely on the directory's own
 		// settings, which belong to whichever project Claude Code takes the
 		// directory to be part of: a session without the plugin has no
@@ -252,4 +261,20 @@ func writeSecret(path, secret string) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// shellGuard is scripts/worker-shell.sh, which keeps sessions' shells from
+// killing Samrajya, next to the mahamantri that runs: by the path it was
+// started by (.../current/mahamantri/mahamantri), so a session that outlives
+// a deploy does not lose it when its release is removed.
+func shellGuard(logger *log.Logger) string {
+	exe, err := filepath.Abs(os.Args[0])
+	if err == nil {
+		p := filepath.Join(filepath.Dir(filepath.Dir(exe)), "scripts", "worker-shell.sh")
+		if _, err = os.Stat(p); err == nil {
+			return p
+		}
+	}
+	logger.Printf("sessions' shells are not guarded against killing Samrajya: %v", err)
+	return ""
 }

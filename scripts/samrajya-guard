@@ -1,0 +1,117 @@
+#!/bin/bash
+# Bring Samrajya back when it is down, from outside the user's own services.
+#
+#   sudo samrajya-guard install USER [SERVICE]   install and start it
+#   sudo samrajya-guard uninstall                stop and remove it
+#   samrajya-guard check USER [SERVICE]          what the timer runs (as root)
+#   sudo samrajya-guard pause | resume           hold it during maintenance
+#                                                (a reboot resumes it)
+#
+# mahamantri is a systemd user service, so it lives and dies with the user's
+# service manager (user@UID.service), which systemd does not restart when it
+# ends. This is a system timer: twice a minute it starts the user manager if
+# it is not running, and mahamantri if it has been down for a while. The user
+# manager starts everything else enabled in it; mahamantri starts its
+# sessions. It only ever starts things: it never stops or restarts any.
+set -u
+
+bin=/usr/local/sbin/samrajya-guard
+units=/etc/systemd/system
+paused=/run/samrajya-guard.paused
+# A service down for less than this may just be restarting (a deploy).
+grace=${SAMRAJYA_GUARD_GRACE:-30}
+
+die() { echo "samrajya-guard: $*" >&2; exit 1; }
+
+state() { systemctl show -p ActiveState --value "$1"; }
+
+check() {
+  local user=${1:?a user} service=${2:-samrajya-mahamantri}
+  local uid gid
+  uid=$(id -u "$user") && gid=$(id -g "$user") || die "no user $user"
+  [[ -e $paused ]] && return 0
+  # Never start anything while the machine shuts down.
+  [[ $(systemctl is-system-running) == stopping ]] && return 0
+
+  case $(state "user@$uid.service") in
+    active) ;;
+    inactive | failed)
+      echo "the user manager of $user (user@$uid.service) is down; starting it"
+      systemctl reset-failed "user@$uid.service" 2>/dev/null
+      systemctl start "user@$uid.service" || die "could not start user@$uid.service"
+      echo "the user manager of $user is up again"
+      return 0 # it is starting its services; the next check looks at them
+      ;;
+    *) return 0 ;; # on its way up or down
+  esac
+
+  # setpriv, not runuser: no login session, so no log line, twice a minute.
+  as_user() {
+    setpriv --reuid "$uid" --regid "$gid" --init-groups \
+      env -i PATH=/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user "$@"
+  }
+  local LoadState="" ActiveState="" InactiveEnterTimestampMonotonic=0 k v up
+  while IFS== read -r k v; do
+    case $k in LoadState | ActiveState | InactiveEnterTimestampMonotonic) printf -v "$k" %s "$v" ;; esac
+  done < <(as_user show -p LoadState,ActiveState,InactiveEnterTimestampMonotonic "$service.service")
+  [[ -n $ActiveState ]] || die "the user manager of $user does not answer"
+  [[ $LoadState == loaded ]] || die "$service is $LoadState for $user"
+  case $ActiveState in inactive | failed) ;; *) return 0 ;; esac
+  up=$(cut -d. -f1 /proc/uptime)
+  ((up - InactiveEnterTimestampMonotonic / 1000000 >= grace)) || return 0
+  echo "$service is $ActiveState; starting it"
+  as_user reset-failed "$service.service" 2>/dev/null
+  as_user start "$service.service" || die "could not start $service"
+  echo "$service is up again"
+}
+
+install_guard() {
+  local user=${1:?a user} service=${2:-samrajya-mahamantri}
+  [[ $EUID == 0 ]] || die "run it with sudo"
+  id -u "$user" >/dev/null || exit 1
+  # A copy only root can write: root must not run a file the user can change.
+  install -o root -g root -m 0755 "$(readlink -f "$0")" "$bin"
+  cat >"$units/samrajya-guard.service" <<UNIT
+[Unit]
+Description=Bring Samrajya back if it is down
+
+[Service]
+Type=oneshot
+ExecStart=$bin check $user $service
+# What it does is logged; that it ran, twice a minute, is not.
+SyslogLevel=notice
+LogLevelMax=notice
+UNIT
+  cat >"$units/samrajya-guard.timer" <<UNIT
+[Unit]
+Description=Bring Samrajya back if it is down, twice a minute
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now samrajya-guard.timer
+  echo "installed: watching $service of $user. Log: journalctl -t samrajya-guard"
+}
+
+uninstall_guard() {
+  [[ $EUID == 0 ]] || die "run it with sudo"
+  systemctl disable --now samrajya-guard.timer
+  rm -f "$units"/samrajya-guard.{service,timer} "$paused" "$bin"
+  systemctl daemon-reload
+  echo "removed"
+}
+
+case ${1:-} in
+  check) shift; check "$@" ;;
+  install) shift; install_guard "$@" ;;
+  uninstall) uninstall_guard ;;
+  pause) touch "$paused" && echo "paused until: samrajya-guard resume, or a reboot" ;;
+  resume) rm -f "$paused" && echo "watching again" ;;
+  *) sed -n '2,/^set -u/p' "$0" | sed -n 's/^# \{0,1\}//p'; exit 2 ;;
+esac
